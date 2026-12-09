@@ -118,7 +118,7 @@ final class EditorModel: ObservableObject {
     @Published var namingTrack: UUID?
     @Published var snapping = true
     /// Skimming: hovering over the timeline shows that frame in the viewer without moving the playhead.
-    @Published var skimming = UserDefaults.standard.object(forKey: "skimming") as? Bool ?? true {
+    @Published var skimming = UserDefaults.standard.object(forKey: "skimming") as? Bool ?? false {
         didSet {
             UserDefaults.standard.set(skimming, forKey: "skimming")
             if !skimming { skim(to: nil) }
@@ -281,7 +281,7 @@ final class EditorModel: ObservableObject {
                     self.centerRows()
                 }
                 if args.contains("--select-first"), let first = self.project.clips.first {
-                    self.selection = self.project.linked([first.id])
+                    self.selection = self.project.unlocked(self.project.editingGroup([first.id]))
                 }
                 if args.contains("--reverse-first") { self.reverseSelection() }
                 if args.contains("--edit-marker"), let m = self.project.markerList.dropFirst().first {
@@ -2146,7 +2146,7 @@ final class EditorModel: ObservableObject {
     func deleteSelection(ripple: Bool = false) {
         if selection.isEmpty, !captionSelection.isEmpty { return deleteSelectedCaptions() }
         guard !selection.isEmpty else { return }
-        let ids = project.unlocked(project.linked(selection))
+        let ids = project.editableGroup(selection)
         guard !ids.isEmpty else { return }
         mutate { $0.remove(ids: ids, ripple: ripple) }
     }
@@ -2155,7 +2155,7 @@ final class EditorModel: ObservableObject {
         let t = playhead
         let under = project.clips.filter { $0.start < t && $0.end > t }
         let selected = under.filter { selection.contains($0.id) }
-        let targets = project.unlocked(project.linked(Set((selected.isEmpty ? under : selected).map(\.id))))
+        let targets = project.editableGroup(Set((selected.isEmpty ? under : selected).map(\.id)))
         guard !targets.isEmpty else { return }
         mutate { p in _ = p.split(ids: targets, at: t) }
     }
@@ -2306,8 +2306,47 @@ final class EditorModel: ObservableObject {
     }
 
     func split(clip id: UUID, at t: Double) {
-        let targets = project.linked([id])
+        let targets = project.editableGroup([id])
         mutate { p in _ = p.split(ids: targets, at: t) }
+    }
+
+    private var groupingClips: [Clip] {
+        let ids = project.editableGroup(selection)
+        return project.clips.filter { ids.contains($0.id) }
+    }
+
+    var canGroupClips: Bool {
+        Set(groupingClips.map { $0.groupID ?? $0.linkID ?? $0.id }).count > 1
+    }
+
+    var canUngroupClips: Bool {
+        project.clips.contains { selection.contains($0.id) && $0.groupID != nil }
+    }
+
+    func groupClips() {
+        let clips = groupingClips
+        guard Set(clips.map({ $0.groupID ?? $0.linkID ?? $0.id })).count > 1 else { return }
+        let ids = Set(clips.map(\.id))
+        let group = UUID()
+        mutate { project in
+            for index in project.clips.indices where ids.contains(project.clips[index].id) {
+                project.clips[index].groupID = group
+            }
+        }
+        selection = ids
+    }
+
+    func ungroupClips() {
+        let selected = selection
+        let groups = Set(project.clips.lazy.filter { selected.contains($0.id) }.compactMap(\.groupID))
+        guard !groups.isEmpty else { return }
+        mutate { project in
+            for index in project.clips.indices {
+                if let group = project.clips[index].groupID, groups.contains(group) {
+                    project.clips[index].groupID = nil
+                }
+            }
+        }
     }
 
     func detachAudio() {
@@ -2767,7 +2806,7 @@ final class EditorModel: ObservableObject {
     }
 
     private var selectedForCopy: [Clip] {
-        let ids = project.unlocked(project.linked(selection))
+        let ids = project.editableGroup(selection)
         return project.clips.filter { ids.contains($0.id) }
     }
 
@@ -2855,12 +2894,17 @@ final class EditorModel: ObservableObject {
     /// between the copies. Copies whose track has gone or is locked land on an open track of their kind.
     func placed(_ clips: [Clip], at t: Double) -> [Clip] {
         var links: [UUID: UUID] = [:]
+        var groups: [UUID: UUID] = [:]
         return clips.map { original in
             var c = original
             c.id = UUID()
             if let l = c.linkID {
                 if links[l] == nil { links[l] = UUID() }
                 c.linkID = links[l]
+            }
+            if let group = c.groupID {
+                if groups[group] == nil { groups[group] = UUID() }
+                c.groupID = groups[group]
             }
             c.start += t
             let token = c.trackID == TrackToken.newVideo || c.trackID == TrackToken.newAudio

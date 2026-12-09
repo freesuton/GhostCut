@@ -65,10 +65,10 @@ final class PreviewSurface: NSView {
         IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space)
     }
 
-    // Resized to a new shape: the frame showing is hidden if it no longer fits (the new one follows).
     override func layout() {
         super.layout()
-        if let current, !fits(current) { show(nil) }
+        // Restore the paused frame as soon as a resize gives it matching bounds again.
+        if let current { show(current) }
     }
 
     @objc private func step(_ sender: CADisplayLink) {
@@ -91,23 +91,81 @@ struct PreviewSurfaceView: NSViewRepresentable {
     func updateNSView(_ nsView: PreviewSurface, context: Context) {}
 }
 
+private enum ViewerZoom {
+    static let range = 1...400
+    static let fit = 100
+
+    static func percent(_ value: Double) -> Int {
+        Int(clamp(value).rounded())
+    }
+
+    static func clamp(_ value: Double) -> Double {
+        min(max(Double(range.lowerBound), value), Double(range.upperBound))
+    }
+
+    static func width(in viewport: CGSize, aspect: CGFloat, percent: Int) -> CGFloat {
+        min(viewport.width, viewport.height * aspect) * (CGFloat(percent) / CGFloat(fit))
+    }
+}
+
+/// Observes native trackpad magnification over the viewer, including its video surface and editing overlays.
+private struct ViewerPinchArea: NSViewRepresentable {
+    var onMagnify: (Double) -> Void
+
+    func makeNSView(context: Context) -> Monitor { Monitor() }
+    func updateNSView(_ view: Monitor, context: Context) { view.onMagnify = onMagnify }
+
+    final class Monitor: NSView {
+        var onMagnify: ((Double) -> Void)?
+        nonisolated(unsafe) private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window, event.window === window, !self.isHiddenOrHasHiddenAncestor,
+                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
+                          let onMagnify = self.onMagnify else { return event }
+                    onMagnify(Double(event.magnification))
+                    return nil
+                }
+            }
+        }
+
+        deinit {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+    }
+}
+
 struct PreviewView: View {
     @ObservedObject var model: EditorModel
     @ObservedObject var source: SourcePreviewState
     @State private var moveStart: (x: Double, y: Double)?
     @State private var moveEditStart: (x: Bool, y: Bool) = (false, false)
-    /// Viewer magnification; nil fits the frame to the space available.
-    @State private var zoom: Double?
+    /// Magnification relative to the fitted picture. Keeping the fractional value retains small trackpad deltas.
+    @State private var zoom = Double(ViewerZoom.fit)
+
+    private static let inset: CGFloat = 16
 
     init(model: EditorModel) {
         self.model = model
         self.source = model.sourcePreview
     }
 
+    private var visualSelection: [Clip] {
+        model.selection.compactMap { model.project.clip($0) }.filter { $0.kind != .audio }
+    }
+
     /// The one visual clip in the selection, which dragging in the viewer moves.
     private var target: Clip? {
-        let visual = model.selection.compactMap { model.project.clip($0) }.filter { $0.kind != .audio }
-        return visual.count == 1 ? visual[0] : nil
+        let clips = visualSelection
+        return clips.count == 1 ? clips[0] : nil
     }
 
     private func setTransform(_ id: UUID, _ body: @escaping (inout ClipTransform) -> Void) {
@@ -120,42 +178,50 @@ struct PreviewView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { geo in
-                let aspect = model.project.aspect
-                let fit = min(geo.size.width, geo.size.height * aspect)
-                // 100% is one frame pixel per screen pixel.
-                let scale = NSScreen.main?.backingScaleFactor ?? 2
-                let w = zoom.map { CGFloat(Double(model.project.width) * $0) / scale } ?? fit
-                let h = w / aspect
-                let viewer = picture(w: w, h: h)
-                if w <= geo.size.width + 0.5 && h <= geo.size.height + 0.5 {
-                    viewer.background(MagicAnchor(key: "viewer")).position(x: geo.size.width / 2, y: geo.size.height / 2)
-                } else {
-                    // Zoomed past the space: Magic's glow follows what's in view, not the whole picture.
-                    ScrollView([.horizontal, .vertical]) {
-                        viewer.frame(minWidth: geo.size.width, minHeight: geo.size.height)
-                    }
-                    .scrollIndicators(.visible)
-                    .background(MagicAnchor(key: "viewer"))
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
+        GeometryReader { geo in
+            let viewport = CGSize(width: max(0, geo.size.width - 2 * Self.inset),
+                                  height: max(0, geo.size.height - Self.inset - TransportBar.height))
+            let aspect = model.project.aspect
+            let percent = ViewerZoom.percent(zoom)
+            let w = ViewerZoom.width(in: viewport, aspect: aspect, percent: percent)
+            let h = w / aspect
+            let overflows = w > viewport.width + 0.5 || h > viewport.height + 0.5
 
-            // The bar takes the whole space under the picture, so its controls sit in the middle of it.
-            TransportBar(model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
+            VStack(spacing: 0) {
+                ScrollView([.horizontal, .vertical]) {
+                    picture(w: w, h: h)
+                        .background { if !overflows { MagicAnchor(key: "viewer") } }
+                        .frame(minWidth: viewport.width, minHeight: viewport.height)
+                }
+                .defaultScrollAnchor(.center)
+                .scrollIndicators(.visible)
+                .scrollDisabled(!overflows)
+                .frame(width: viewport.width, height: viewport.height)
+                .background { if overflows { MagicAnchor(key: "viewer") } }
+                .background {
+                    ViewerPinchArea { delta in
+                        zoom = ViewerZoom.clamp(zoom * (1 + delta))
+                    }
+                }
+                .padding(.horizontal, Self.inset)
+                .padding(.top, Self.inset)
+
+                TransportBar(model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
+            }
         }
         .background(model.viewerOnly ? Color.black : Theme.bg)
     }
 
     @ViewBuilder private func picture(w: CGFloat, h: CGFloat) -> some View {
                 let clip = target
+                let selected = source.current == nil ? visualSelection : []
+                let selectedSource = source.current.flatMap { current -> CGSize? in
+                    guard model.mediaSelection.contains(current.asset.id), let image = current.image else { return nil }
+                    return CGSize(width: image.width, height: image.height)
+                }
                 ZStack(alignment: .topLeading) {
                     PreviewSurfaceView(model: model)
                         .frame(width: w, height: h)
-                        // Square, as the export is, with its faint edge drawn just outside the picture, not over it.
-                        .overlay(Rectangle().inset(by: -0.5).stroke(Theme.ink.opacity(0.05), lineWidth: 1))
                     // Nothing on the timeline yet: say how to start, and take a click as "import". Not while
                     // a Media item is hovered: its frame is drawn underneath, by the player, once skimming rests.
                     if model.project.clips.isEmpty, source.current == nil {
@@ -172,6 +238,19 @@ struct PreviewView: View {
                     }
                 }
                 .frame(width: w, height: h, alignment: .topLeading)
+                .overlay {
+                    ZStack {
+                        // Draw inside the canvas so the viewport cannot clip the border at Fit.
+                        Rectangle().strokeBorder(Color.black.opacity(0.7), lineWidth: 2.5)
+                        Rectangle().strokeBorder(Color.white.opacity(0.52), lineWidth: 1)
+                        if !model.viewerOnly, !selected.isEmpty || selectedSource != nil {
+                            ViewerSelectionOutline(project: model.project, clock: model.clock, clips: selected,
+                                                   sourceSize: selectedSource, size: CGSize(width: w, height: h))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 .coordinateSpace(name: "viewer")
                 .contentShape(Rectangle())
                 .gesture(
@@ -247,6 +326,87 @@ struct PreviewView: View {
                             model.commitLive()
                         }
                 )
+    }
+}
+
+/// Selection bounds in viewer coordinates. The canvas and selection guides are drawn over the preview only.
+private struct ViewerSelectionOutline: View {
+    let project: Project
+    @ObservedObject var clock: Clock
+    let clips: [Clip]
+    let sourceSize: CGSize?
+    let size: CGSize
+
+    var body: some View {
+        let canvas = CGRect(origin: .zero, size: size)
+        let time = Double(clock.frame) / max(project.fps, 1)
+        let boxes = sourceSize.map { [AVMakeRect(aspectRatio: $0, insideRect: canvas)] }
+            ?? clips.compactMap { bounds(of: $0, at: time, in: canvas) }
+
+        Canvas { context, _ in
+            var context = context
+            context.clip(to: Path(canvas))
+            for region in boxes {
+                let edge = Self.visibleEdges(of: region, in: canvas)
+                guard !edge.isEmpty else { continue }
+                context.stroke(edge, with: .color(.black.opacity(0.85)), lineWidth: 3.5)
+                context.stroke(edge, with: .color(Color(hex: 0x62DDF5)), lineWidth: 1.5)
+            }
+        }
+    }
+
+    private static func visibleEdges(of region: CGRect, in canvas: CGRect) -> Path {
+        let overlap = region.intersection(canvas)
+        guard !overlap.isEmpty else { return Path() }
+        let inset = min(2.5, overlap.width / 4, overlap.height / 4)
+        if canvas.contains(region) { return Path(region.insetBy(dx: inset, dy: inset)) }
+
+        // An edge at the canvas boundary is still real. A side outside the canvas leaves an open end.
+        let left = region.minX >= canvas.minX
+        let right = region.maxX <= canvas.maxX
+        let top = region.minY >= canvas.minY
+        let bottom = region.maxY <= canvas.maxY
+        let minX = overlap.minX + (left ? inset : 0)
+        let maxX = overlap.maxX - (right ? inset : 0)
+        let minY = overlap.minY + (top ? inset : 0)
+        let maxY = overlap.maxY - (bottom ? inset : 0)
+        let topLeft = CGPoint(x: minX, y: minY), topRight = CGPoint(x: maxX, y: minY)
+        let bottomLeft = CGPoint(x: minX, y: maxY), bottomRight = CGPoint(x: maxX, y: maxY)
+        return Path { path in
+            for (isVisible, start, end) in [(top, topLeft, topRight), (bottom, bottomLeft, bottomRight),
+                                            (left, topLeft, bottomLeft), (right, topRight, bottomRight)] where isVisible {
+                path.move(to: start)
+                path.addLine(to: end)
+            }
+        }
+    }
+
+    @MainActor
+    private func bounds(of clip: Clip, at time: Double, in canvas: CGRect) -> CGRect? {
+        guard time >= clip.start, time < clip.end, project.track(clip.trackID)?.hidden != true,
+              canvas.width > 0, canvas.height > 0 else { return nil }
+        if clip.kind == .text {
+            let output = CGSize(width: project.width, height: project.height)
+            guard output.width > 0, output.height > 0,
+                  let bounds = TextRenderer.image(clip.text, renderSize: output)?.extent else { return nil }
+            return CGRect(x: bounds.minX / output.width * canvas.width,
+                          y: (output.height - bounds.maxY) / output.height * canvas.height,
+                          width: bounds.width / output.width * canvas.width,
+                          height: bounds.height / output.height * canvas.height)
+        }
+        let asset = project.asset(clip.assetID)
+        let base: CGRect
+        if let asset, asset.width > 0, asset.height > 0 {
+            base = AVMakeRect(aspectRatio: CGSize(width: asset.width, height: asset.height), insideRect: canvas)
+        } else {
+            base = canvas
+        }
+        let transform = clip.transform?.at(time - clip.start)
+        let scale = CGFloat(transform?.scale ?? 1)
+        let centerX = canvas.midX + CGFloat(transform?.x ?? 0) * canvas.width
+        let centerY = canvas.midY + CGFloat(transform?.y ?? 0) * canvas.height
+        let width = base.width * scale, height = base.height * scale
+        return CGRect(x: centerX - width / 2, y: centerY - height / 2, width: width, height: height)
     }
 }
 
@@ -367,14 +527,14 @@ private struct MaskHandles: View {
 }
 
 struct TransportBar: View {
+    static let height: CGFloat = 76
+
     @ObservedObject var model: EditorModel
     let clock: Clock
     /// Redraws the times when Show time as changes.
     @ObservedObject private var themes = ThemeStore.shared
     let meters: MeterState
-    @Binding var zoom: Double?
-
-    private static let zooms: [(String, Double?)] = [("Fit", nil), ("25%", 0.25), ("50%", 0.5), ("100%", 1), ("200%", 2)]
+    @Binding var zoom: Double
 
     var body: some View {
         let fps = model.project.fps
@@ -396,27 +556,7 @@ struct TransportBar: View {
                 .frame(height: 24)
                 .padding(.horizontal, 4)
                 .help("Output level, left and right")
-                Menu {
-                    ForEach(Self.zooms, id: \.0) { item in
-                        Button(item.0) { zoom = item.1 }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(Self.zooms.first { $0.1 == zoom }?.0 ?? "Fit")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold))
-                    }
-                    .foregroundStyle(Theme.textDim)
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.field))
-                    .contentShape(Rectangle())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Viewer zoom")
+                ViewerZoomControl(zoom: $zoom)
                 IconButton(symbol: model.viewerOnly ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                            size: 28, help: model.viewerOnly ? "Exit Full Screen (F or Esc)" : "Full Screen Viewer (F)") {
                     model.toggleViewerFullScreen()
@@ -432,7 +572,78 @@ struct TransportBar: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 76)
+        .frame(height: Self.height)
+    }
+}
+
+private struct ViewerZoomControl: View {
+    @Binding var zoom: Double
+    @State private var showingControls = false
+    @State private var draft = ""
+    @FocusState private var editing: Bool
+
+    private var percent: Int { ViewerZoom.percent(zoom) }
+
+    var body: some View {
+        Button {
+            draft = String(percent)
+            showingControls.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Text("\(percent)%")
+                    .font(.system(size: 11.5, weight: .medium))
+                Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold))
+            }
+            .foregroundStyle(Theme.textDim)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.field))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Viewer zoom")
+        .accessibilityValue("\(percent) percent")
+        .help("Viewer zoom (pinch in the viewer to zoom)")
+        .popover(isPresented: $showingControls, arrowEdge: .top) {
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Slider(value: $zoom, in: Double(ViewerZoom.range.lowerBound)...Double(ViewerZoom.range.upperBound)) { changing in
+                        if changing { editing = false }
+                    }
+                        .accessibilityLabel("Zoom")
+                    TextField("Zoom percentage", text: Binding(get: { draft }, set: { value in
+                        draft = value
+                        if let number = Int(value.trimmingCharacters(in: .whitespaces)) {
+                            zoom = ViewerZoom.clamp(Double(number))
+                        }
+                    }))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 48)
+                        .focused($editing)
+                        .onSubmit { editing = false }
+                    Text("%")
+                }
+                HStack {
+                    Button("Fit") { select(ViewerZoom.fit) }
+                    ForEach([25, 50, 200], id: \.self) { preset in
+                        Button("\(preset)%") { select(preset) }
+                    }
+                }
+                .controlSize(.small)
+            }
+            .frame(width: 248)
+            .padding(12)
+            .onChange(of: percent) { _, value in if !editing { draft = String(value) } }
+            .onChange(of: editing) { _, focused in if !focused { draft = String(percent) } }
+        }
+    }
+
+    private func select(_ percent: Int) {
+        zoom = Double(percent)
+        draft = String(percent)
+        editing = false
     }
 }
 

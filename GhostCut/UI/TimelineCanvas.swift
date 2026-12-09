@@ -20,7 +20,8 @@ final class PlayheadView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let mid = bounds.midX
         let l = mid - 5.5, r = mid + 5.5
-        let top: CGFloat = 5, shoulder: CGFloat = 13, tip: CGFloat = 19, rad: CGFloat = 3
+        let row = TimelineLayout.markerRow
+        let top = row + 5, shoulder = row + 13, tip = row + 19, rad: CGFloat = 3
         // One closed shape: rounded cap narrowing to a point, with the stem running straight out of the tip.
         let p = CGMutablePath()
         p.move(to: CGPoint(x: l, y: top + rad))
@@ -93,7 +94,7 @@ final class TimelineCanvas: NSView {
         case marquee(origin: CGPoint, base: Set<UUID>, captionBase: Set<String>)
         /// Dragging out a box on the caption track: picks the captions it touches.
         case captionMarquee(origin: CGPoint, base: Set<String>)
-        /// A marker's flag: a click opens its panel, a drag moves it.
+        /// A marker's flag: a click seeks, a drag moves the marker.
         case marker(id: UUID, startX: CGFloat, moved: Bool)
         /// One end of the in/out range.
         case rangeEdge(isIn: Bool)
@@ -111,22 +112,14 @@ final class TimelineCanvas: NSView {
     /// which would otherwise read "Missing").
     private var fileGhostLabel: String?
     private var hover: (id: UUID, zone: Zone)?
-    /// Where the current drag has snapped to. Landing on a new edge gives a light tap on the trackpad.
-    private var snapLine: Double? {
-        didSet {
-            if let s = snapLine, s != oldValue { Self.tap() }
-        }
-    }
+    /// Where the current drag has snapped to.
+    private var snapLine: Double?
     /// While dragging the playhead, the time shown beside it on the ruler.
     private var scrubReadout: Double?
     private var lastShownTime: Double?
     /// ⌥ held during a move: drop copies instead of moving the clips.
     private var duplicating = false
-    private var lastScrubSnap: Double?
 
-    private static func tap() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-    }
     private var cutHover: (id: UUID, time: Double)?
     private var marquee: CGRect?
     private var bubble: (text: String, point: CGPoint)?
@@ -550,14 +543,17 @@ final class TimelineCanvas: NSView {
         let extend = event.modifierFlags.contains(.shift)
 
         if p.y < TimelineLayout.ruler {
-            // The playhead sits on top of markers, so near it a click takes the playhead; a marker
-            // under it can still be clicked by its name.
-            let onPlayhead = abs(p.x - x(model.playhead)) <= 6
-            if !onPlayhead, let id = markerHit(at: p) {
+            if event.clickCount == 2, let id = markerHit(at: p) {
+                drag = .none
+                model.editingMarker = id
+                return
+            }
+            if let id = markerHit(at: p, flagOnly: true) {
                 drag = .marker(id: id, startX: p.x, moved: false)
                 return
             }
-            if !onPlayhead, let isIn = rangeEdgeHit(at: p) {
+            let onPlayhead = abs(p.x - x(model.playhead)) <= 6
+            if !onPlayhead, p.y >= TimelineLayout.markerRow, let isIn = rangeEdgeHit(at: p) {
                 drag = .rangeEdge(isIn: isIn)
                 return
             }
@@ -611,7 +607,7 @@ final class TimelineCanvas: NSView {
             return
         }
 
-        let group = model.project.unlocked(model.project.linked([h.clip.id]))
+        let group = model.project.unlocked(model.project.editingGroup([h.clip.id]))
         switch h.zone {
         case .transitionEdge:
             if !model.selection.contains(h.clip.id) { model.selection = group }
@@ -622,13 +618,14 @@ final class TimelineCanvas: NSView {
                 if model.selection.contains(h.clip.id) { model.selection.subtract(group) } else { model.selection.formUnion(group) }
                 return
             }
-            if !model.selection.contains(h.clip.id) { model.selection = group }
+            if !group.isSubset(of: model.selection) { model.selection = group }
             drag = .pendingMove(grabbed: h.clip, point: p, time: time(atX: p.x))
         case .left, .right:
             if !model.selection.contains(h.clip.id) { model.selection = group }
             // Every selected clip's same edge moves together (any track, lined up or not), as in Premiere;
             // with nothing else selected, that's this clip and what's linked to it.
-            let trimmed = model.project.unlocked(model.project.linked(model.selection.union(group)))
+            let trimmed = model.project.editableGroup(model.selection.union(group))
+            guard trimmed.contains(h.clip.id) else { drag = .none; return }
             let originals = model.project.clips.filter { trimmed.contains($0.id) }
             drag = .trim(grabbed: h.clip, left: h.zone == .left, time: time(atX: p.x), originals: originals)
         case .fadeIn, .fadeOut:
@@ -662,7 +659,8 @@ final class TimelineCanvas: NSView {
             scrub(to: p)
         case .pendingMove(let grabbed, let start, let t0):
             guard abs(p.x - start.x) > 3 || abs(p.y - start.y) > 3 else { return }
-            let ids = model.project.unlocked(model.project.linked(model.selection))
+            let ids = model.project.editableGroup(model.selection)
+            guard ids.contains(grabbed.id) else { drag = .none; return }
             let originals = model.project.clips.filter { ids.contains($0.id) }
             moveTrackDelta = 0
             drag = .move(grabbed: grabbed, time: t0, originals: originals)
@@ -735,7 +733,7 @@ final class TimelineCanvas: NSView {
             for c in model.project.clips where !model.project.isLocked(c.trackID) {
                 if let cr = rect(for: c), cr.intersects(r) { ids.insert(c.id) }
             }
-            ids = model.project.unlocked(model.project.linked(ids))
+            ids = model.project.unlocked(model.project.editingGroup(ids))
             // A box drawn up over the caption track, touching no clips, picks the captions in it.
             let boxed = Set(model.captionBlocks.filter { captionRect($0)?.intersects(r) == true }.map(\.id))
             let captions = boxed.isEmpty ? boxed : boxed.union(captionBase)
@@ -792,9 +790,9 @@ final class TimelineCanvas: NSView {
                     proj.resolveOverlaps(keeping: Set(moved.keys))
                 }
             }
-        case .marker(let id, _, let moved):
+        case .marker(_, _, let moved):
             scrubReadout = nil
-            if moved { model.commitLive() } else { model.editingMarker = id }
+            if moved { model.commitLive() } else { scrub(to: convert(event.locationInWindow, from: nil)) }
         case .rangeEdge:
             scrubReadout = nil
             model.commitLive()
@@ -810,17 +808,13 @@ final class TimelineCanvas: NSView {
         marquee = nil
         bubble = nil
         scrubReadout = nil
-        lastScrubSnap = nil
         needsDisplay = true
         updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     private func scrub(to p: CGPoint) {
         var t = max(0, time(atX: p.x))
-        let s = snap([t], to: model.project.snapTargets(excluding: []), pixels: 6)
-        if let s { t += s.delta }
-        if let target = s?.target, target != lastScrubSnap { Self.tap() }
-        lastScrubSnap = s?.target
+        if let s = snap([t], to: model.project.snapTargets(excluding: []), pixels: 6) { t += s.delta }
         model.scrub(to: t)
         model.scrubSound(at: model.playhead)
         scrubReadout = model.playhead
@@ -834,8 +828,6 @@ final class TimelineCanvas: NSView {
         let ids = Set(originals.map(\.id))
         let minStart = originals.map(\.start).min() ?? 0
         var dt = max(time(atX: p.x) - startTime, -minStart)
-        snapLine = nil
-        var snapped = false
         var candidates: [Double] = []
         for c in originals {
             candidates.append(c.start + dt)
@@ -846,9 +838,8 @@ final class TimelineCanvas: NSView {
         if let s = snap(candidates, to: project.snapTargets(excluding: duplicating ? [] : ids) + [model.playhead]), minStart + dt + s.delta >= -1e-9 {
             dt += s.delta
             snapLine = s.target
-            snapped = true
-        }
-        if !snapped {
+        } else {
+            snapLine = nil
             dt = max(project.snapFrame(grabbed.start + dt) - grabbed.start, -minStart)
         }
 
@@ -1066,7 +1057,6 @@ final class TimelineCanvas: NSView {
             if found.isEmpty { found = project.trimBlockers(out) }
             var blockers: [UUID: Bool] = [:]
             for b in found { blockers[b.clipID] = b.isRightEdge }
-            if trimBlockers.isEmpty, !blockers.isEmpty { Self.tap() }
             trimBlockers = blockers
             out = result(ok)
         } else {
@@ -1187,9 +1177,16 @@ final class TimelineCanvas: NSView {
         }
 
         if let h = hit(at: p) {
-            if !model.selection.contains(h.clip.id) { model.selection = model.project.linked([h.clip.id]) }
+            if !model.selection.contains(h.clip.id) { model.selection = model.project.unlocked(model.project.editingGroup([h.clip.id])) }
             let t = model.playhead
             menu.addItem(ActionItem("Split at Playhead", enabled: t > h.clip.start && t < h.clip.end) { model.splitAtPlayhead() })
+            menu.addItem(ActionItem("Group Clips", enabled: model.canGroupClips) { model.groupClips() })
+            menu.addItem(ActionItem("Ungroup Clips", enabled: model.canUngroupClips) { model.ungroupClips() })
+            if h.clip.groupID != nil {
+                menu.addItem(ActionItem("Edit Clip Within Group") {
+                    model.selection = model.project.unlocked(model.project.linked([h.clip.id]))
+                })
+            }
             menu.addItem(ActionItem("Detach Audio", enabled: model.selectionIsLinked) { model.detachAudio() })
             menu.addItem(ActionItem("Reveal in Media", enabled: h.clip.assetID.flatMap { model.project.asset($0) } != nil) { model.revealInMedia(h.clip.id) })
             if h.clip.kind.usesSource {
@@ -1736,9 +1733,11 @@ final class TimelineCanvas: NSView {
 
     private func drawRuler(_ ctx: CGContext, project: Project) {
         let ruler = TimelineLayout.ruler
+        let markerRow = TimelineLayout.markerRow
         Theme.NS.panel.setFill()
         CGRect(x: 0, y: 0, width: bounds.width, height: ruler).fill()
         ctx.setFillColor(Theme.NS.stroke.cgColor)
+        ctx.fill(CGRect(x: 0, y: markerRow - 1, width: bounds.width, height: 1))
         ctx.fill(CGRect(x: 0, y: ruler - 1, width: bounds.width, height: 1))
 
         let fps = project.fps
@@ -1772,7 +1771,7 @@ final class TimelineCanvas: NSView {
                         label = Timecode.short(floor(t + 1e-6)) + String(format: ":%02d", frames)
                     }
                 }
-                (label as NSString).draw(at: CGPoint(x: px + 5, y: 5), withAttributes: Self.rulerAttrs)
+                (label as NSString).draw(at: CGPoint(x: px + 5, y: markerRow + 5), withAttributes: Self.rulerAttrs)
             }
             if subdivisions > 1 {
                 ctx.setFillColor(Theme.NS.ink(0.13).cgColor)
@@ -1792,9 +1791,9 @@ final class TimelineCanvas: NSView {
             let color = NSColor(hex: m.tint.hex)
             let size = label.size()
             ctx.setFillColor(Theme.NS.panel.cgColor)
-            ctx.fill(CGRect(x: mx + 1, y: 3, width: size.width + 14, height: ruler - 5))
+            ctx.fill(CGRect(x: mx + 1, y: 3, width: size.width + 14, height: markerRow - 5))
             ctx.setFillColor(color.cgColor)
-            ctx.fill(CGRect(x: mx, y: 4, width: 1, height: ruler - 5))
+            ctx.fill(CGRect(x: mx, y: 4, width: 1, height: markerRow - 5))
             let flag = CGMutablePath()
             flag.move(to: CGPoint(x: mx, y: 4))
             flag.addLine(to: CGPoint(x: mx + 8, y: 4))
@@ -1812,13 +1811,13 @@ final class TimelineCanvas: NSView {
             let a = project.inPoint.map { x($0) }, b = project.outPoint.map { x($0) }
             if let r = project.playRange {
                 ctx.setFillColor(Theme.NS.ink(0.06).cgColor)
-                ctx.fill(CGRect(x: x(r.start), y: 0, width: x(r.end) - x(r.start), height: ruler - 1))
+                ctx.fill(CGRect(x: x(r.start), y: markerRow, width: x(r.end) - x(r.start), height: TimelineLayout.timeRuler - 1))
             }
             ctx.setFillColor(Theme.NS.ink.cgColor)
             for (edge, inward) in [(a, CGFloat(1)), (b, CGFloat(-1))] {
                 guard let ex = edge?.rounded() else { continue }
-                ctx.fill(CGRect(x: ex - 1, y: 2, width: 2, height: ruler - 3))
-                ctx.fill(CGRect(x: inward > 0 ? ex - 1 : ex - 5, y: 2, width: 6, height: 2))
+                ctx.fill(CGRect(x: ex - 1, y: markerRow + 2, width: 2, height: TimelineLayout.timeRuler - 3))
+                ctx.fill(CGRect(x: inward > 0 ? ex - 1 : ex - 5, y: markerRow + 2, width: 6, height: 2))
                 ctx.fill(CGRect(x: inward > 0 ? ex - 1 : ex - 5, y: ruler - 3, width: 6, height: 2))
             }
         }
@@ -1834,10 +1833,12 @@ final class TimelineCanvas: NSView {
     }
 
     /// The marker whose flag or name is under a point on the ruler (the last drawn wins).
-    private func markerHit(at p: CGPoint) -> UUID? {
+    private func markerHit(at p: CGPoint, flagOnly: Bool = false) -> UUID? {
+        guard p.y >= 0, p.y < TimelineLayout.markerRow else { return nil }
         for m in model.project.markerList.reversed() {
             let mx = x(m.time)
-            if p.x >= mx - 4, p.x <= mx + 12 + markerLabel(m).size().width { return m.id }
+            let end = flagOnly ? mx + 8 : mx + 12 + markerLabel(m).size().width
+            if p.x >= mx - 4, p.x <= end { return m.id }
         }
         return nil
     }
@@ -1894,7 +1895,7 @@ final class TimelineCanvas: NSView {
 
     private func markerAnchor(_ m: Marker) -> CGRect {
         let mx = min(max(4, x(m.time)), bounds.width - 4)
-        return CGRect(x: mx, y: 0, width: 8, height: TimelineLayout.ruler)
+        return CGRect(x: mx, y: 0, width: 8, height: TimelineLayout.markerRow)
     }
 
     private func drawClip(_ c: Clip, ctx: CGContext, alpha: CGFloat,

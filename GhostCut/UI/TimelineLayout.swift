@@ -2,7 +2,9 @@ import AppKit
 
 /// Vertical arrangement of the timeline, shared by the canvas and the track headers.
 struct TimelineLayout {
-    static let ruler: CGFloat = 26
+    static let markerRow: CGFloat = 20
+    static let timeRuler: CGFloat = 26
+    static let ruler = markerRow + timeRuler
     static let zone: CGFloat = 26
     static let gap: CGFloat = 1
     static let divider: CGFloat = 9

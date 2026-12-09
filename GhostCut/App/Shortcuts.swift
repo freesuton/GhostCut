@@ -109,6 +109,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case undo, redo
     case playPause, stepBack, stepForward, previousEdit, nextEdit, goToStart, goToEnd, loop, fullScreenViewer
     case selectTool, cutTool
+    case groupClips, ungroupClips
     case split, addDissolve, detachAudio, duplicate, freezeFrame, reverse, copyProperties, pasteProperties, copyGrade, pasteGrade, delete, rippleDelete, rippleTrimStart, rippleTrimEnd, addText, revealInMedia
     case addMarker, setIn, setOut, clearInOut
     case zoomIn, zoomOut, zoomToFit, snapping, sticky, skimming, audioScrubbing
@@ -140,6 +141,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .selectTool: "Select Tool"
         case .cutTool: "Cut Tool"
         case .split: "Split at Playhead"
+        case .groupClips: "Group Clips"
+        case .ungroupClips: "Ungroup Clips"
         case .addDissolve: "Add Dissolve"
         case .detachAudio: "Detach Audio"
         case .duplicate: "Duplicate"
@@ -180,7 +183,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .undo, .redo: .edit
         case .playPause, .stepBack, .stepForward, .previousEdit, .nextEdit, .goToStart, .goToEnd, .loop, .fullScreenViewer: .playback
         case .selectTool, .cutTool: .tools
-        case .split, .addDissolve, .detachAudio, .duplicate, .freezeFrame, .reverse, .copyProperties, .pasteProperties, .copyGrade, .pasteGrade, .delete, .rippleDelete, .rippleTrimStart, .rippleTrimEnd, .addText, .revealInMedia: .clip
+        case .split, .groupClips, .ungroupClips, .addDissolve, .detachAudio, .duplicate, .freezeFrame, .reverse, .copyProperties, .pasteProperties, .copyGrade, .pasteGrade, .delete, .rippleDelete, .rippleTrimStart, .rippleTrimEnd, .addText, .revealInMedia: .clip
         case .addMarker, .setIn, .setOut, .clearInOut: .mark
         case .zoomIn, .zoomOut, .zoomToFit, .snapping, .sticky, .skimming, .audioScrubbing: .view
         }
@@ -221,6 +224,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .selectTool: [KeyCombo("v"), KeyCombo("a")]
         case .cutTool: [KeyCombo("c")]
         case .split: [.cmd("k")]
+        case .groupClips: [.cmd("g")]
+        case .ungroupClips: [.cmd("g", shift: true)]
         case .addDissolve: [.cmd("d")]
         case .detachAudio: [.cmd("l", shift: true)]
         case .duplicate: [.cmd("d", shift: true)]

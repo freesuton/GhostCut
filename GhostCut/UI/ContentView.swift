@@ -227,6 +227,8 @@ enum KeyCommands {
         case .selectTool: model.tool = .move
         case .cutTool: model.tool = .cut
         case .split: model.splitAtPlayhead()
+        case .groupClips: model.groupClips()
+        case .ungroupClips: model.ungroupClips()
         case .addDissolve: model.addTransitionAtPlayhead()
         case .detachAudio: model.detachAudio()
         case .duplicate: model.duplicateSelection()

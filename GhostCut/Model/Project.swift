@@ -179,6 +179,8 @@ struct Clip: Identifiable, Codable, Hashable {
     var fadeOutCurve: FadeCurve?
     var gainDB: Double = 0
     var linkID: UUID?
+    /// A user-created editing group, independent of the link between a picture and its sound.
+    var groupID: UUID?
     var color = RGBA(r: 0.16, g: 0.16, b: 0.2, a: 1)
     var text = TextStyle()
     /// Colour correction for visual clips; nil means untouched.
@@ -626,6 +628,27 @@ extension Project {
         let links = Set(clips.filter { ids.contains($0.id) }.compactMap(\.linkID))
         guard !links.isEmpty else { return ids }
         return ids.union(clips.filter { $0.linkID.map(links.contains) ?? false }.map(\.id))
+    }
+
+    /// Clips selected together, following both editing groups and picture/sound links.
+    func editingGroup(_ ids: Set<UUID>) -> Set<UUID> {
+        var result = linked(ids)
+        while !result.isEmpty {
+            let groups = Set(clips.lazy.filter { result.contains($0.id) }.compactMap(\.groupID))
+            guard !groups.isEmpty else { break }
+            let expanded = linked(result.union(clips.lazy.filter { $0.groupID.map(groups.contains) ?? false }.map(\.id)))
+            guard expanded != result else { break }
+            result = expanded
+        }
+        return result
+    }
+
+    /// Taking a group apart on the timeline would lose sync, so a locked member holds its group in place.
+    func editableGroup(_ ids: Set<UUID>) -> Set<UUID> {
+        let expanded = editingGroup(ids)
+        let editable = unlocked(expanded)
+        let blocked = editingGroup(expanded.subtracting(editable).filter { clip($0)?.groupID != nil })
+        return editable.subtracting(blocked)
     }
 
     func sourceLimit(_ clip: Clip) -> Double? {

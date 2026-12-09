@@ -250,6 +250,10 @@ struct GhostCutApp: App {
             }
             CommandMenu("Clip") {
                 Button("Split at Playhead") { model.splitAtPlayhead() }.keyboardShortcut(keys.menu(.split))
+                Button("Group Clips") { model.groupClips() }.keyboardShortcut(keys.menu(.groupClips))
+                    .disabled(!model.canGroupClips)
+                Button("Ungroup Clips") { model.ungroupClips() }.keyboardShortcut(keys.menu(.ungroupClips))
+                    .disabled(!model.canUngroupClips)
                 Button("Add Dissolve") { model.addTransitionAtPlayhead() }.keyboardShortcut(keys.menu(.addDissolve))
                     .disabled(!model.canAddDissolve)
                 Button("Even Out Audio Levels") { model.evenOutLevels() }

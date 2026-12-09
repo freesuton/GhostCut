@@ -70,7 +70,7 @@ Mention a clip with `@` or point at the playhead with `@playhead`. Every Magic e
 
 ## Building
 
-Open `GhostCut.xcodeproj`, choose your own team and Developer ID certificate under Signing & Capabilities, and run the **GhostCut** scheme.
+Open `GhostCut.xcodeproj` and run the **GhostCut** scheme. Debug builds are signed to run on your own Mac, with no Apple Developer account needed; releases are signed with yours (see below). The app icon is built from `design/app-icon.webp` with `scripts/make-icon.sh`.
 
 ## Releasing
 
