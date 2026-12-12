@@ -18,6 +18,7 @@ struct InspectorView: View {
     @State private var rampPlayhead: Double?
     /// While a zoom dot is dragged: where the playhead was, to go back to after.
     @State private var zoomPlayhead: Double?
+    @FocusState private var frameSizeFocus: FrameSizeFields.Field?
 
     private var selected: [Clip] {
         model.project.clips.filter { model.selection.contains($0.id) }
@@ -56,6 +57,7 @@ struct InspectorView: View {
             .padding(.trailing, 13)
             .frame(height: 44)
 
+            StabilizationProgress(job: model.stabilizationJob)
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -272,25 +274,50 @@ struct InspectorView: View {
 
     // MARK: Sequence
 
-    private static let sizes: [(String, Int, Int)] = [
-        ("4K  3840 × 2160", 3840, 2160),
-        ("1440p  2560 × 1440", 2560, 1440),
-        ("1080p  1920 × 1080", 1920, 1080),
-        ("720p  1280 × 720", 1280, 720),
-        ("Vertical  1080 × 1920", 1080, 1920),
-        ("Vertical 4K  2160 × 3840", 2160, 3840),
-        ("Square  1080 × 1080", 1080, 1080),
+    private struct FramePreset: Hashable {
+        let width: Int
+        let height: Int
+
+        init(_ width: Int, _ height: Int) {
+            self.width = width
+            self.height = height
+        }
+
+        var label: String { "\(width) × \(height)" }
+    }
+
+    private static let sizes: [(name: String, presets: [FramePreset])] = [
+        ("16:9 Widescreen", [.init(1280, 720), .init(1920, 1080), .init(2560, 1440), .init(3840, 2160), .init(7680, 4320)]),
+        ("9:16 Vertical", [.init(720, 1280), .init(1080, 1920), .init(1440, 2560), .init(2160, 3840)]),
+        ("1:1 Square", [.init(1080, 1080), .init(2160, 2160)]),
+        ("4:5 Portrait", [.init(1080, 1350), .init(2160, 2700)]),
+        ("3:4 Portrait", [.init(1080, 1440), .init(1440, 1920)]),
+        ("2:3 Portrait", [.init(1080, 1620), .init(1440, 2160)]),
+        ("4:3 Standard", [.init(960, 720), .init(1440, 1080), .init(1920, 1440)]),
+        ("3:2 Landscape", [.init(1620, 1080), .init(2160, 1440)]),
+        ("16:10 Landscape", [.init(1920, 1200), .init(2560, 1600)]),
+        ("2:1 Widescreen", [.init(1920, 960), .init(3840, 1920)]),
+        ("21:9 Ultrawide", [.init(2560, 1080), .init(3440, 1440)]),
+        ("DCI Cinema", [.init(2048, 1080), .init(4096, 2160),
+                        .init(1998, 1080), .init(3996, 2160), .init(2048, 858), .init(4096, 1716)]),
     ]
 
     @ViewBuilder private var sequenceSection: some View {
         let p = model.project
         InspectorSection("Frame") {
             MenuField(label: "\(p.width) × \(p.height)") {
-                ForEach(Self.sizes, id: \.0) { item in
-                    Button(item.0) { model.setSequence(width: item.1, height: item.2) }
+                ForEach(Self.sizes, id: \.name) { group in
+                    Menu(group.name) {
+                        ForEach(group.presets, id: \.self) { preset in
+                            Button(preset.label) { model.setSequence(width: preset.width, height: preset.height) }
+                        }
+                    }
                 }
+                Divider()
+                Button("Custom…") { frameSizeFocus = .width }
             }
-            FrameSizeFields(width: p.width, height: p.height) { w, h in
+            .menuOrder(.fixed)
+            FrameSizeFields(width: p.width, height: p.height, focus: $frameSizeFocus) { w, h in
                 model.setSequence(width: w, height: h)
             }
         }
@@ -437,6 +464,12 @@ struct InspectorView: View {
             transformSection(movable)
         } else if visual.count == 1, visual[0].kind == .text {
             textTransformSection(visual[0])
+        }
+        let videos = visual.filter { $0.kind == .video && !$0.isFreeze && !model.project.isLocked($0.trackID) }
+        if videos.count == 1, let c = videos.first {
+            StabilizationSection(model: model, job: model.stabilizationJob, clip: c).id(c.id)
+        } else if videos.count > 1 {
+            BatchStabilizationSection(model: model, job: model.stabilizationJob, clips: videos)
         }
         if !visual.isEmpty { transitionSection(visual) }
         if !visual.isEmpty { fadeSection(audio.isEmpty ? "Fade" : "Video fade", visual) }
@@ -1277,7 +1310,9 @@ struct InspectorView: View {
             t.text.fontName = s.text.fontName; t.text.bold = s.text.bold; t.text.size = s.text.size; t.text.color = s.text.color
             t.text.tracking = s.text.tracking
         })) {
-            TitleTextBox(text: Binding(get: { c.text.string }, set: { s in update { $0.string = s } }))
+            TitleTextBox(text: Binding(get: { model.project.clip(c.id)?.text.string ?? c.text.string },
+                                       set: { s in update { $0.string = s } }))
+                .id(c.id)
             // Rows like the rest of the Inspector: icon, name, then the control on the right.
             titleRow("Font", icon: "textformat") {
                 FontPicker(selection: c.text.fontName) { family in update { $0.fontName = family } }
@@ -2241,17 +2276,67 @@ private struct EnhanceStatus: View {
 /// A title's words, outlined while typing in it like the other fields.
 private struct TitleTextBox: View {
     @Binding var text: String
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
-        TextEditor(text: $text)
-            .font(.system(size: 11.5))
-            .scrollContentBackground(.hidden)
-            .focused($focused)
+        Editor(text: $text, focused: $focused)
             .padding(6)
             .frame(height: 68)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.field))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.text.opacity(focused ? 0.85 : 0)))
+    }
+
+    /// The native editor owns the selection and any in-progress input method composition.
+    private struct Editor: NSViewRepresentable {
+        @Binding var text: String
+        @Binding var focused: Bool
+
+        func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+        func makeNSView(context: Context) -> NSScrollView {
+            let scroll = NSTextView.scrollableTextView()
+            scroll.drawsBackground = false
+            scroll.borderType = .noBorder
+            scroll.autohidesScrollers = true
+            let view = scroll.documentView as! NSTextView
+            view.drawsBackground = false
+            view.importsGraphics = false
+            view.isRichText = false
+            view.allowsUndo = true
+            view.font = .systemFont(ofSize: 11.5)
+            view.textColor = Theme.NS.text
+            view.insertionPointColor = Theme.NS.text
+            view.textContainerInset = NSSize(width: 0, height: 2)
+            view.setAccessibilityLabel("Title text")
+            view.string = text
+            view.delegate = context.coordinator
+            return scroll
+        }
+
+        func updateNSView(_ scroll: NSScrollView, context: Context) {
+            context.coordinator.parent = self
+            guard let view = scroll.documentView as? NSTextView, !view.hasMarkedText(), view.string != text else { return }
+            // Undo, redo and external edits update the field. Echoes of local typing leave its caret alone.
+            let selection = view.selectedRange()
+            let end = (text as NSString).length
+            let start = min(selection.location, end)
+            view.string = text
+            view.setSelectedRange(NSRange(location: start, length: min(selection.length, end - start)))
+        }
+
+        @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
+            var parent: Editor
+
+            init(_ parent: Editor) { self.parent = parent }
+
+            func textDidBeginEditing(_ notification: Notification) { parent.focused = true }
+            func textDidEndEditing(_ notification: Notification) { parent.focused = false }
+
+            func textDidChange(_ notification: Notification) {
+                guard let view = notification.object as? NSTextView, !view.hasMarkedText(), view.string != parent.text else { return }
+                parent.text = view.string
+            }
+        }
     }
 }
 
@@ -2466,18 +2551,20 @@ private struct ColorField: View {
 
 /// Width × height entry for a custom sequence size. Return or clicking away applies, Esc reverts.
 private struct FrameSizeFields: View {
+    enum Field { case width, height }
+
     let width: Int
     let height: Int
+    @FocusState.Binding var focus: Field?
     let apply: (Int, Int) -> Void
     @State private var w = ""
     @State private var h = ""
-    @FocusState private var focus: Int?
 
     var body: some View {
         HStack(spacing: 6) {
-            field($w, tag: 0)
+            field($w, tag: .width)
             Text("×").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
-            field($h, tag: 1)
+            field($h, tag: .height)
         }
         .onAppear(perform: sync)
         .onChange(of: width) { _, _ in sync() }
@@ -2487,8 +2574,8 @@ private struct FrameSizeFields: View {
         }
     }
 
-    private func field(_ text: Binding<String>, tag: Int) -> some View {
-        TextField("", text: text)
+    private func field(_ text: Binding<String>, tag: Field) -> some View {
+        TextField(tag == .width ? "Width" : "Height", text: text)
             .textFieldStyle(.plain)
             .multilineTextAlignment(.center)
             .font(Theme.mono(11.5))
@@ -2496,7 +2583,7 @@ private struct FrameSizeFields: View {
             .focused($focus, equals: tag)
             // ↑/↓: two pixels bigger or smaller (twenty with Shift), since sizes are kept even.
             .arrowSteps(focus == tag) { up, big in
-                let was = Int(text.wrappedValue.filter(\.isNumber)) ?? (tag == 0 ? width : height)
+                let was = Int(text.wrappedValue.filter(\.isNumber)) ?? (tag == .width ? width : height)
                 let n = max(16, min(8192, was / 2 * 2 + (up ? 2 : -2) * (big ? 10 : 1)))
                 text.wrappedValue = String(n)
                 commit()
@@ -3876,6 +3963,212 @@ private struct CaptionTextField: View {
             model.setCaptionText(b, to: "")
         } else {
             model.commitLive()
+        }
+    }
+}
+
+private struct StabilizationSection: View {
+    let model: EditorModel
+    @ObservedObject var job: StabilizationJob
+    let clip: Clip
+
+    private func set(_ path: TranslationStabilization?) {
+        model.mutate { project in
+            if let i = project.index(of: clip.id) { project.clips[i].stabilization = path }
+        }
+    }
+
+    @State private var draft = StabilizationSettings()
+
+    private func update() {
+        guard let path = clip.stabilization, path.settings != draft, path.motion != nil else { return }
+        job.adjust(clip, options: draft, in: model)
+    }
+
+    private func option<T>(_ key: WritableKeyPath<StabilizationSettings, T>) -> Binding<T> {
+        Binding(get: { draft[keyPath: key] }, set: { value in
+            draft[keyPath: key] = value
+            update()
+        })
+    }
+
+    private func parameter(_ label: String, _ key: WritableKeyPath<StabilizationSettings, Double>) -> some View {
+        HStack(spacing: 8) {
+            Text(label).frame(width: 100, alignment: .leading)
+            Slider(value: Binding(get: { draft[keyPath: key] },
+                                  set: { draft[keyPath: key] = $0 }), in: 0...1, step: 0.01,
+                   onEditingChanged: { editing in if !editing { update() } })
+                .accessibilityLabel(label)
+            Text(String(format: "%.2f", draft[keyPath: key])).monospacedDigit()
+                .frame(width: 36, alignment: .trailing)
+        }
+    }
+
+    var body: some View {
+        let path = clip.stabilization
+        let busy = job.active == clip.id
+        let length = model.project.asset(clip.assetID)?.duration
+        InspectorSection("Stabilization", marked: path != nil) {
+            HStack {
+                if let path, path.covers(clip, length: length) {
+                    CaptionEye(on: path.enabled) {
+                        var copy = path
+                        copy.enabled.toggle()
+                        set(copy)
+                    }.disabled(busy)
+                    Text(!path.enabled ? "Off" : path.settings?.autoZoom == false ? "Zoom off" :
+                         String(format: "Zoom %.1f%%", path.zoom * 100))
+                        .foregroundStyle(Theme.textDim)
+                }
+                Spacer()
+                if !busy {
+                    if path != nil { Button("Reset") { draft = .init(); set(nil) } }
+                    Button(path == nil ? "Stabilize" : "Reanalyze") {
+                        job.start(clip, in: model, options: draft)
+                    }.disabled(job.active != nil)
+                }
+            }
+
+            if let path, !path.covers(clip, length: length) {
+                Text("Range changed. Reanalyze to stabilize this clip.")
+            }
+            if let path, path.motion == nil {
+                Text("Translation only. Reanalyze once to unlock all controls.")
+                    .foregroundStyle(Theme.textDim)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Mode", selection: option(\.mode)) {
+                        ForEach(StabilizationSettings.Mode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }.pickerStyle(.menu).frame(maxWidth: .infinity)
+                    if path != nil && path?.motion?.steps.first?.homography == nil && draft.mode == .perspective {
+                        Text("Reanalyze once for perspective tracking. Using similarity until then.")
+                            .foregroundStyle(Theme.textDim)
+                    }
+                    HStack(spacing: 18) {
+                        Toggle("Camera Lock", isOn: option(\.cameraLock))
+                        Toggle("Zoom", isOn: option(\.autoZoom))
+                    }.toggleStyle(.checkbox)
+                    Toggle("Optimize path (L1)", isOn: Binding(
+                        get: { draft.optimizePath != false },
+                        set: { draft.optimizePath = $0; update() }
+                    )).toggleStyle(.checkbox).disabled(draft.cameraLock)
+                        .help("Reduce jitter and smooth changes in camera speed.")
+                    parameter("Cropping Ratio", \.croppingRatio).disabled(!draft.autoZoom)
+                        .help("Higher values preserve more of the frame by limiting automatic zoom.")
+                    parameter("Smooth", \.smooth).disabled(draft.cameraLock)
+                    if draft.keys?.isEmpty != false { parameter("Strength", \.strength) }
+                    if let path, path.motion != nil {
+                        StrengthKeys(model:model, clock:model.clock, clip:clip, path:path, settings:$draft, apply:update)
+                    }
+                }
+                .disabled(job.active != nil || path?.enabled == false || path?.covers(clip, length: length) == false)
+            }
+            if let failure = job.failures[clip.id] {
+                Text(failure).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .onChange(of: path?.settings, initial: true) { _, settings in draft = settings ?? .init() }
+        .onChange(of: busy) { _, running in
+            if !running, let settings = path?.settings { draft = settings }
+        }
+    }
+}
+
+private struct StabilizationProgress: View {
+    @ObservedObject var job: StabilizationJob
+    var body: some View {
+        if job.active != nil {
+            VStack {
+                HStack {
+                    Text("Stabilizing  \(min(job.processed+1, job.total)) / \(job.total)")
+                    Spacer()
+                    Text("\(Int(job.fraction*100))%").monospacedDigit()
+                    Button("Cancel") { job.cancel() }
+                }
+                ProgressView(value: (Double(job.processed)+job.fraction)/Double(max(job.total,1)))
+            }.font(.system(size:12)).padding(.horizontal,16).padding(.bottom,10)
+        }
+    }
+}
+
+private struct BatchStabilizationSection: View {
+    let model: EditorModel
+    @ObservedObject var job: StabilizationJob
+    let clips: [Clip]
+    @State private var mode = StabilizationSettings.Mode.similarity
+
+    var body: some View {
+        InspectorSection("Stabilization") {
+            Picker("Mode", selection:$mode) {
+                ForEach(StabilizationSettings.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Button("Stabilize \(clips.count) clips") {
+                var options = [UUID:StabilizationSettings]()
+                for c in clips {
+                    var settings = c.stabilization?.settings ?? .init()
+                    settings.mode = mode
+                    options[c.id] = settings
+                }
+                job.batch(clips, in:model, options:options)
+            }.disabled(job.active != nil)
+            let failed = clips.compactMap { job.failures[$0.id] }
+            if let first = failed.first {
+                Text("\(failed.count) skipped. \(first)").foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+private struct StrengthKeys: View {
+    let model: EditorModel
+    @ObservedObject var clock: Clock
+    let clip: Clip
+    let path: TranslationStabilization
+    @Binding var settings: StabilizationSettings
+    let apply: () -> Void
+    @State private var value: Double?
+
+    var body: some View {
+        let now = model.playhead
+        let source = clip.sourceTime(at: now)
+        let length = model.project.asset(clip.assetID)?.duration ?? 0
+        let t = clip.playsBackwards ? length-source : source
+        let index = path.sampleIndex(at:t, backwards:clip.playsBackwards)
+        let time = path.samples.isEmpty ? t : path.samples[index].time
+        let keys = settings.keys ?? []
+        let has = keys.contains { abs($0.time-time) < 1e-6 }
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Button {
+                    var updated = keys.filter { abs($0.time-time) >= 1e-6 }
+                    if !has { updated.append(.init(time:time, value:settings.strength(at:time))) }
+                    settings.keys = updated.isEmpty ? nil : updated.sorted { $0.time < $1.time }
+                    apply()
+                } label: {
+                    Label(has ? "Remove strength key" : "Add strength key", systemImage:has ? "diamond.fill" : "diamond")
+                }.disabled(now < clip.start || now >= clip.end)
+                Spacer()
+                if !keys.isEmpty { Button("Clear") { settings.keys = nil; apply() } }
+            }
+            if !keys.isEmpty {
+                let v = value ?? settings.strength(at:time)
+                HStack {
+                    Text("Strength")
+                    Slider(value:Binding(get:{ v },set:{ value = $0 }), in:0...1, step:0.01) { editing in
+                        if !editing, let newValue = value {
+                            var updated = keys.filter { abs($0.time-time) >= 1e-6 }
+                            updated.append(.init(time:time, value:newValue))
+                            settings.keys = updated.sorted { $0.time < $1.time }
+                            value = nil
+                            apply()
+                        }
+                    }.disabled(now < clip.start || now >= clip.end)
+                    Text(String(format:"%.2f",v)).monospacedDigit()
+                }
+            }
         }
     }
 }

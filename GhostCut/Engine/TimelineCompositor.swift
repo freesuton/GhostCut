@@ -50,6 +50,7 @@ struct RenderLayer {
     /// A Log clip's Exposure, Temperature and Highlights, applied in its conversion.
     let camera: SourceColor.Camera
     let transform: ClipTransform?
+    let stabilized: (path: TranslationStabilization, clock: SourceClock, reverseLength: Double)?
     /// Added effects that are on (nil when there's none, or it's switched off).
     let mask: ClipMask?
     let greenScreen: ChromaKey?
@@ -66,7 +67,14 @@ struct RenderLayer {
     init(clip: Clip, source: Source, cube: Data? = nil, color: SourceColor = .standard, plan: TransitionPlan = TransitionPlan(),
          scrub: ScrubSource? = nil, fillsCanvas: Bool = false, hasAlpha: Bool = false) {
         self.scrub = scrub
-        self.fillsCanvas = fillsCanvas
+        let reverseLength: Double?
+        if case .reversed(_, _, _, _, let duration) = source { reverseLength = duration } else { reverseLength = nil }
+        if let path = clip.stabilization, path.enabled, path.covers(clip, length: reverseLength) {
+            stabilized = (path, SourceClock(clip), reverseLength ?? 0)
+        } else {
+            stabilized = nil
+        }
+        self.fillsCanvas = fillsCanvas && stabilized?.path.settings?.autoZoom != false
         self.hasAlpha = hasAlpha
         clipID = clip.id
         self.cube = cube
@@ -336,11 +344,15 @@ class TimelineCompositor: NSObject, AVVideoCompositing {
             switch layer.source {
             case .track(_, let orientation), .reversed(_, let orientation, _, _, _), .decoded(_, let orientation, _, _):
                 guard var src = picture(index, layer) else { continue }
+                if let (path, clock, length) = layer.stabilized {
+                    let sourceTime = clock.source(at: t - 1e-4)
+                    src = path.apply(src, at: length > 0 ? length - sourceTime : sourceTime, backwards: length > 0)
+                }
                 if orientation != .up { src = src.oriented(orientation) }
                 let e = src.extent
                 guard e.width > 0, e.height > 0 else { continue }
                 let s = min(size.width / e.width, size.height / e.height)
-                if instruction.upscale, !layer.hasAlpha, s > 1.01,
+                if instruction.upscale, layer.stabilized?.path.settings?.autoZoom != false, !layer.hasAlpha, s > 1.01,
                    let up = Upscaler.shared.upscale(src.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)),
                                                     to: CGSize(width: e.width * s, height: e.height * s), slot: index, context: context) {
                     // Enlarged with detail rebuilt, then centred as the plain fit would be.

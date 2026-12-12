@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-#if canImport(Speech)
+#if compiler(>=6.2) && canImport(Speech)
 import Speech
 #endif
 
@@ -137,7 +137,7 @@ final class Transcripts: ObservableObject {
         let chosen = chosenLanguage
         let target = chosen.isEmpty ? Locale.current : Locale(identifier: chosen)
         let name = Locale.current.localizedString(forLanguageCode: target.language.languageCode?.identifier ?? "") ?? target.identifier
-        #if canImport(Speech)
+        #if compiler(>=6.2) && canImport(Speech)
         if #available(macOS 26, *) {
             return (await SpeechTranscriber.supportedLocale(equivalentTo: target), name)
         }
@@ -147,7 +147,7 @@ final class Transcripts: ObservableObject {
 
     /// The languages this Mac can hear, for Settings.
     nonisolated static func supportedLanguages() async -> [Locale] {
-        #if canImport(Speech)
+        #if compiler(>=6.2) && canImport(Speech)
         if #available(macOS 26, *) { return await SpeechTranscriber.supportedLocales }
         #endif
         return []
@@ -303,7 +303,7 @@ final class Transcripts: ObservableObject {
 
     /// Every word in the file's sound, with its time, in the speech language. Empty if nothing's said.
     nonisolated static func transcribe(_ url: URL) async -> Heard {
-        #if canImport(Speech)
+        #if compiler(>=6.2) && canImport(Speech)
         if #available(macOS 26, *) {
             let language = await resolve()
             guard let locale = language.locale else { return .unsupported(language.name) }
@@ -314,7 +314,7 @@ final class Transcripts: ObservableObject {
     }
 }
 
-#if canImport(Speech)
+#if compiler(>=6.2) && canImport(Speech)
 @available(macOS 26, *)
 private enum SpeechReader {
     static func read(_ url: URL, locale: Locale) async throws -> Transcript? {

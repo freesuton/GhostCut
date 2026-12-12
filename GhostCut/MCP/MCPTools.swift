@@ -138,7 +138,7 @@ enum MCPTools {
             tool("history", "Undo or redo", "Undoes or redoes the last change (each tool call is one change).", ["action": ["type": "string", "enum": ["undo", "redo"]]], required: ["action"]),
             tool("auto_edit", "Auto edit", "Builds a whole cut from the library on its own: best moments, cut to the beat of a song if there is one, titled. Replaces what's on the timeline (one undo brings it back)."),
             tool("save_project", "Save project", "Saves the project to its file. A project that's never been saved has to be saved by the person."),
-        ] + moreDefinitions
+        ] + moreDefinitions + StabilizationTools.definitions
     }
 
     // MARK: Calls
@@ -160,6 +160,10 @@ enum MCPTools {
         let p = now()
 
         switch name {
+        case "analyze_stabilization", "get_stabilization", "set_stabilization",
+             "get_stabilization_status", "cancel_stabilization", "reset_stabilization":
+            try notInMagic()
+            return json(try StabilizationTools.call(name, args, model:model))
         case "get_project":
             return json(projectJSON(p, title: model.title, playhead: draft?.playhead ?? model.playhead))
 
@@ -799,6 +803,7 @@ enum MCPTools {
                                "start_speed": r.startSpeed, "end_speed": r.endSpeed]
         }
         if c.isReversed { d["reversed"] = true }
+        if c.stabilization != nil { d["stabilization"] = StabilizationTools.summary(c, project:p) }
         if c.isFreeze { d["freeze_frame"] = true }
         if let link = c.linkID, let other = p.clips.first(where: { $0.linkID == link && $0.id != c.id }) { d["linked_to"] = other.id.uuidString }
         if c.kind == .audio || c.gainDB != 0 { d["gain_db"] = round3(c.gainDB) }

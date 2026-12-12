@@ -44,6 +44,10 @@ final class MediaRuntime: @unchecked Sendable {
     lazy var viewerGenerator: FrameGrabber = makeGenerator(maximumSize: CGSize(width: 1920, height: 1920),
                                                            tolerance: CMTime(value: 1, timescale: 30))
 
+    /// Scrubbing a selected video has its own generator so it cannot cancel hover or trim previews.
+    lazy var selectedViewerGenerator: FrameGrabber = makeGenerator(maximumSize: CGSize(width: 1920, height: 1920),
+                                                                  tolerance: .zero)
+
     init(asset: AVURLAsset) { self.asset = asset }
 
     /// A frame grabber for this file. HDR and Log frames are converted the same way as in playback,
@@ -502,11 +506,17 @@ final class MediaStore: ObservableObject {
     }
 
     /// A full-size frame for the main viewer. Any earlier request still in flight is dropped.
-    func viewerFrame(asset id: UUID, time: Double, cancelEarlier: Bool = true, completion: @escaping (CGImage) -> Void) {
+    func viewerFrame(asset id: UUID, time: Double, cancelEarlier: Bool = true, forSelectedSource: Bool = false,
+                     completion: @escaping (CGImage) -> Void) {
         guard let rt = runtimes[id], rt.videoTrack != nil else { return }
-        let gen = rt.viewerGenerator
+        let gen = forSelectedSource ? rt.selectedViewerGenerator : rt.viewerGenerator
         if cancelEarlier { gen.cancelAllCGImageGeneration() }
-        gen.generateCGImageAsynchronously(for: CMTime(seconds: time, preferredTimescale: 600)) { cg, _, _ in
+        let requested = CMTime(seconds: time, preferredTimescale: forSelectedSource ? 60000 : 600)
+        // Audio may start before the picture or outlast it.
+        let at = forSelectedSource
+            ? CMTimeMaximum(rt.videoRange.start, CMTimeMinimum(requested, rt.videoRange.end - CMTime(value: 1, timescale: 60000)))
+            : requested
+        gen.generateCGImageAsynchronously(for: at) { cg, _, _ in
             guard let cg else { return }
             // Its values are the file's Rec.709 ones, as playback's are, but labelled "CoreMedia 709",
             // which is shown lighter than playback; labelled Rec.709 it looks as playback does.

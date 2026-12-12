@@ -215,7 +215,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 34.6;
+				CURRENT_PROJECT_VERSION = 34.14;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -235,6 +235,11 @@
 				PRODUCT_NAME = GhostCut;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/build/cv/install/include/opencv4";
+				LIBRARY_SEARCH_PATHS = ("$(SRCROOT)/build/cv/install/lib", "$(SRCROOT)/build/cv/install/lib/opencv4/3rdparty");
+				OTHER_LDFLAGS = "$(inherited) -lopencv_video -lopencv_calib3d -lopencv_features2d -lopencv_flann -lopencv_imgproc -lopencv_core -ltegra_hal -lz -lc++";
+				SWIFT_OBJC_BRIDGING_HEADER = "GhostCut/Engine/Stabilization/MotionTracker.h";
 			};
 			name = Debug;
 		};
@@ -247,7 +252,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 34.6;
+				CURRENT_PROJECT_VERSION = 34.14;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -267,6 +272,11 @@
 				PRODUCT_NAME = GhostCut;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/build/cv/install/include/opencv4";
+				LIBRARY_SEARCH_PATHS = ("$(SRCROOT)/build/cv/install/lib", "$(SRCROOT)/build/cv/install/lib/opencv4/3rdparty");
+				OTHER_LDFLAGS = "$(inherited) -lopencv_video -lopencv_calib3d -lopencv_features2d -lopencv_flann -lopencv_imgproc -lopencv_core -ltegra_hal -lz -lc++";
+				SWIFT_OBJC_BRIDGING_HEADER = "GhostCut/Engine/Stabilization/MotionTracker.h";
 			};
 			name = Release;
 		};

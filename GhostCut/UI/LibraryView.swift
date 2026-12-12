@@ -288,7 +288,7 @@ private struct SearchField: View {
     }
 }
 
-/// A library item's picture. Moving the mouse across a video's thumbnail scrubs through it.
+/// A library item's picture. Hover shows a photo or scrubs through a video.
 private struct MediaThumb: View {
     @ObservedObject var media: MediaStore
     /// Where to show the hovered frame full size; nil keeps scrubbing to the thumbnail.
@@ -326,9 +326,13 @@ private struct MediaThumb: View {
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                guard asset.kind == .video, !offline, asset.duration > 0 else { return }
                 switch phase {
                 case .active(let p):
+                    if asset.kind == .image {
+                        preview?.hoverPhoto(asset)
+                        return
+                    }
+                    guard asset.kind == .video, !offline, asset.duration > 0 else { return }
                     let x = min(max(0, p.x), g.size.width)
                     scrub = x
                     let fraction = Double(x / max(1, g.size.width))
@@ -350,15 +354,13 @@ private struct MediaThumb: View {
                 case .ended:
                     scrub = nil
                     frame = nil
-                    preview?.clear()
+                    preview?.endHover(for: asset.id)
                 }
             }
             .onDisappear {
-                if scrub != nil {
-                    scrub = nil
-                    frame = nil
-                    preview?.clear()
-                }
+                scrub = nil
+                frame = nil
+                preview?.endHover(for: asset.id)
             }
         }
     }

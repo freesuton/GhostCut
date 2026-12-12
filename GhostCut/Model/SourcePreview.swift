@@ -1,8 +1,8 @@
 import Foundation
 import CoreGraphics
 
-/// A library item shown in the main viewer while its thumbnail is hover-scrubbed. Kept apart from the
-/// editor model so the frequent updates only redraw the viewer.
+/// Source media shown in the main viewer. Kept apart from the editor model so the frequent
+/// hover-scrubbing updates only redraw the viewer.
 @MainActor
 final class SourcePreviewState: ObservableObject {
     struct Current {
@@ -11,9 +11,68 @@ final class SourcePreviewState: ObservableObject {
         var image: CGImage?
         /// Said after the name: "In" or "Out" while a clip's edge is being trimmed.
         var note: String? = nil
+
+        var frameRate: Double { asset.fps > 1 ? asset.fps : 30 }
+        var lastFrameTime: Double {
+            max(0, (ceil(asset.duration * frameRate - 1e-6) - 1) / frameRate)
+        }
     }
 
     @Published private(set) var current: Current?
+    @Published private(set) var selectedPhotoID: UUID?
+    @Published private(set) var selectedVideo: Current?
+    private var selectedFrameRequest = UUID()
+
+    func selectPhoto(_ id: UUID?) {
+        if selectedPhotoID != id { selectedPhotoID = id }
+    }
+
+    func selectVideo(_ asset: MediaAsset, media: MediaStore) {
+        guard selectedVideo?.asset.id != asset.id else { return }
+        let hovered = current?.asset.id == asset.id ? current : nil
+        let start = hovered?.time ?? 0
+        selectPhoto(nil)
+        selectedVideo = Current(asset: asset, time: start, image: hovered?.image)
+        seekSelectedVideo(to: start, media: media)
+    }
+
+    func clearSelectedVideo() {
+        guard selectedVideo != nil else { return }
+        selectedVideo = nil
+        selectedFrameRequest = UUID()
+    }
+
+    /// An independent source seek. Cached strip images keep the viewer responsive while dragging.
+    func seekSelectedVideo(to time: Double, media: MediaStore, dragging: Bool = false) {
+        guard var video = selectedVideo else { return }
+        clearTransient()
+        let asset = video.asset
+        let frameTime = (time * video.frameRate).rounded() / video.frameRate
+        video.time = min(video.lastFrameTime, max(0, frameTime))
+        let request = UUID()
+        selectedFrameRequest = request
+        if dragging, let frame = media.instantFrame(asset: asset, at: video.time / asset.duration) {
+            video.image = frame
+            selectedVideo = video
+            return
+        }
+        selectedVideo = video
+        media.viewerFrame(asset: asset.id, time: video.time, forSelectedSource: true) { [weak self] image in
+            guard let self, self.selectedFrameRequest == request else { return }
+            self.selectedVideo?.image = image
+        }
+    }
+
+    func hoverPhoto(_ asset: MediaAsset) {
+        guard current?.asset.id != asset.id else { return }
+        clearTransient()
+        current = Current(asset: asset, time: 0, image: nil)
+    }
+
+    func endHover(for id: UUID) {
+        guard let current, current.asset.id == id, current.note == nil else { return }
+        clearTransient()
+    }
 
     /// The viewer's player: hover frames are drawn into it on the GPU, like scrubbing.
     weak var engine: PlaybackEngine?
@@ -24,6 +83,7 @@ final class SourcePreviewState: ObservableObject {
     /// into the viewer, the overlay just naming it; without them, frames decoded from the file one after
     /// another (never a small, differently coloured stand-in in between, which made the colours flicker).
     func hover(_ asset: MediaAsset, at time: Double, media: MediaStore) {
+        guard selectedVideo?.asset.id != asset.id else { return }
         // Only with something on the timeline: an empty one has no player to draw into, so the frame
         // is drawn here instead.
         if let engine, engine.duration > 0, let still = media.scrubCache.image(asset.id, at: time), let rt = media.runtimes[asset.id] {
@@ -91,6 +151,12 @@ final class SourcePreviewState: ObservableObject {
     }
 
     func clear() {
+        selectPhoto(nil)
+        clearSelectedVideo()
+        clearTransient()
+    }
+
+    private func clearTransient() {
         wanted = nil
         if drawing {
             drawing = false

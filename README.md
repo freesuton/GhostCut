@@ -70,6 +70,11 @@ Mention a clip with `@` or point at the playhead with `@playhead`. Every Magic e
 
 ## Building
 
+Run `./scripts/build-opencv.sh` once before opening Xcode. This downloads and verifies
+OpenCV 4.12.0 (Apache-2.0), then builds static core, imgproc, video, calib3d, features2d and flann libraries
+under `build/cv/install` for video stabilization. It uses CMake and Ninja, or
+installs them into a local Python 3 virtual environment. Repeat after deleting `build/cv`.
+
 Open `GhostCut.xcodeproj` and run the **GhostCut** scheme. Debug builds are signed to run on your own Mac, with no Apple Developer account needed; releases are signed with yours (see below). The app icon is built from `design/app-icon.webp` with `scripts/make-icon.sh`.
 
 ## Releasing

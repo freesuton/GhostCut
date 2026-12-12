@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import AVFoundation
+import VideoToolbox
 
 /// Headless engine check: `GhostCut --selftest <mediaDir> <outDir>`.
 /// Imports every file in mediaDir, builds a small multi-track edit, and exports MP4 + WAV.
@@ -75,8 +76,24 @@ enum SelfTest {
         let mediaDir = URL(fileURLWithPath: args[i + 1])
         let outDir = URL(fileURLWithPath: args[i + 2])
         Task { @MainActor in
+            if args.contains("--stabilization-legacy") {
+                exit(legacyStabilizationCheck(mediaDir, outDir) ? 0 : 1)
+            }
+            if args.contains("--stabilization-workflow") {
+                let ok = await stabilizationWorkflow(mediaDir, outDir)
+                exit(ok ? 0 : 1)
+            }
+            if args.contains("--stabilization") {
+                let ok = await stabilizationCheck(mediaDir, outDir)
+                exit(ok ? 0 : 1)
+            }
             await run(mediaDir: mediaDir, outDir: outDir)
             exit(0)
+        }
+        // Keep CLI checks out of the normal window, recovery and update lifecycle.
+        if args.contains("--stabilization") || args.contains("--stabilization-legacy") ||
+            args.contains("--stabilization-workflow") {
+            while true { RunLoop.main.run(until: Date(timeIntervalSinceNow: 1)) }
         }
     }
 
@@ -3165,9 +3182,12 @@ enum SelfTest {
             p.clips += [t1, t2]
             // Sharp in the middle of each file, soft at the ends.
             func analysis() -> ClipAnalysis {
-                ClipAnalysis(duration: 10, created: nil, samples: stride(from: 0.0, through: 10, by: 0.25).map { t in
-                    ClipAnalysis.Sample(time: t, luma: 0.45, sharpness: 400 - 30 * abs(t - 5) * abs(t - 5), motion: 0.01, color: 0.3, faces: 0)
-                })
+                let samples: [ClipAnalysis.Sample] = stride(from: 0.0, through: 10, by: 0.25).map { t in
+                    let distance = abs(t - 5)
+                    let sharpness = 400 - 30 * distance * distance
+                    return ClipAnalysis.Sample(time: t, luma: 0.45, sharpness: sharpness, motion: 0.01, color: 0.3, faces: 0)
+                }
+                return ClipAnalysis(duration: 10, created: nil, samples: samples)
             }
             let music = MusicAnalysis(duration: 60, bpm: 120, beats: stride(from: 0.0, to: 60, by: 0.5).map { $0 }, barPhase: 0,
                                       energy: Array(repeating: 0.5, count: 120))
@@ -3616,5 +3636,269 @@ enum SelfTest {
         ok = captionStyle() && ok
         ok = await alphaCheck(outDir) && ok
         log(ok ? "SELFTEST OK" : "SELFTEST FAIL")
+    }
+}
+
+extension SelfTest {
+    // --selftest <shaky-video> <new-output.mp4> --stabilization
+    private static func stabilizationCheck(_ input: URL, _ output: URL) async -> Bool {
+        guard !FileManager.default.fileExists(atPath: output.path) else { return false }
+        await BaseVideo.load()
+        let media = MediaStore()
+        guard let asset = await media.importFile(input) else { return false }
+        do {
+            let pan = (0..<90).map { i in
+                CameraMotion.Step(time: Double(i)/30, segment: 0, dx: 0.002, dy: 0, x: 0.002, y: 0, angle: 0, logScale: 0)
+            }
+            let motion = CameraMotion(aspect: 16.0/9, steps: pan)
+            let smooth = try motion.solve(.init(), asset: asset.id, start: 0, end: 3)
+            guard abs(smooth.zoom - 1) < 1e-8 else { return false }
+            let perspective = CommandLine.arguments.contains("--perspective")
+            var options = StabilizationSettings()
+            if perspective { options.mode = .perspective }
+            options.optimizePath = !CommandLine.arguments.contains("--classic")
+            let began = ProcessInfo.processInfo.systemUptime
+            let path = try await TranslationStabilizer.analyze(url: input, assetID: asset.id,
+                start: 0, end: asset.duration, settings: options, progress: { _ in })
+            log("ANALYSIS seconds=\(ProcessInfo.processInfo.systemUptime - began)")
+            if perspective {
+                let count = path.samples.filter { $0.quad != nil }.count
+                let measured = path.motion?.steps.filter { $0.homography?.count == 8 }.count ?? 0
+                log("PERSPECTIVE measured=\(measured) warps=\(count)")
+                guard count > 0 else { return false }
+            }
+            log("STABILIZATION frames=\(path.samples.count) zoom=\(path.zoom)")
+            guard let tracked = path.motion else { return false }
+            try checkCameraSettings(tracked, path)
+            var project = Project()
+            project.width = asset.width
+            project.height = asset.height
+            project.fps = asset.fps
+            project.assets = [asset]
+            if CommandLine.arguments.contains("--hlg") {
+                guard media.runtimes[asset.id]?.sourceColor == .hlg else { log("Expected HLG input"); return false }
+                project.hdr = true
+                project.settingsLocked = true
+            }
+            var clip = Clip(trackID: project.videoTracks[0].id, kind: .video, assetID: asset.id,
+                            start: 0, duration: asset.duration)
+            clip.stabilization = path
+            project.clips = [clip]
+            var trimmed = project
+            trimmed.clips[0].trimTail(to: asset.duration * 0.75)
+            guard let short = StabilizationPrompt(before: project, after: trimmed),
+                  short.clips.count == 1, path.covers(short.clips[0]) else { return false }
+            var extended = trimmed
+            extended.clips[0].stabilization = TranslationStabilization(asset: asset.id, start: 0,
+                end: asset.duration * 0.75, samples: path.samples, zoom: path.zoom)
+            let prior = extended
+            extended.clips[0].trimTail(to: asset.duration)
+            guard let longer = StabilizationPrompt(before: prior, after: extended),
+                  longer.clips[0].stabilization?.covers(longer.clips[0]) == false else { return false }
+            var ripple = project
+            ripple.rippleRemove(from: 0, to: asset.duration / 4, tracks: [clip.trackID])
+            guard StabilizationPrompt(before: project, after: ripple)?.clips.first?.id == ripple.clips.first?.id,
+                  ripple.clips.first?.id != clip.id else { return false }
+            var moved = project
+            moved.clips[0].start += 1
+            trimmed.clips[0].stabilization?.enabled = false
+            guard StabilizationPrompt(before: project, after: moved) == nil,
+                  StabilizationPrompt(before: project, after: trimmed) == nil,
+                  StabilizationPrompt(before: project, after: project) == nil else { return false }
+            log("STABILIZATION trim prompts OK")
+            let saved = try JSONEncoder().encode(project)
+            let restored = try JSONDecoder().decode(Project.self, from: saved)
+            guard restored.clips.first?.stabilization == path,
+                  FormatCheck.frame(restored, media: media) != nil else { return false }
+            var settings = ExportSettings()
+            settings.includeAudio = false
+            guard await export(restored, media, settings, to: output) else { return false }
+            if restored.isHDR {
+                guard await transferFunction(output) == AVVideoTransferFunction_ITU_R_2100_HLG as String else { return false }
+            }
+            if CommandLine.arguments.contains("--parity") {
+                return try await checkPreview(restored, media: media, output: output)
+            }
+            return true
+        } catch {
+            log("STABILIZATION FAIL \(error.localizedDescription)")
+            return false
+        }
+    }
+}
+
+extension SelfTest {
+    private static func checkCameraSettings(_ motion: CameraMotion, _ path: TranslationStabilization) throws {
+        func solve(_ settings: StabilizationSettings) throws -> TranslationStabilization {
+            try motion.solve(settings, asset: path.asset, start: path.start, end: path.end)
+        }
+        let translation = try solve(.init(mode: .translation))
+        let off = try solve(.init(strength: 0))
+        let lock = try solve(.init(cameraLock: true, autoZoom: false))
+        let uncropped = try solve(.init(croppingRatio: 1))
+        guard translation.samples.allSatisfy({ $0.a == 1 && $0.b == 0 }),
+              off.zoom == 1, off.samples.allSatisfy({ $0.x == 0 && $0.y == 0 && $0.a == 1 && $0.b == 0 }),
+              lock.zoom == 1, uncropped.zoom == 1 else { throw TranslationStabilizer.Failure.decode }
+        log("STABILIZATION controls OK")
+    }
+}
+
+extension SelfTest {
+    private static func stabilizationWorkflow(_ input: URL, _ output: URL) async -> Bool {
+        await BaseVideo.load()
+        let model = EditorModel(slot: UUID().uuidString, background: true)
+        guard let a = await model.media.importFile(input), a.duration >= 2 else { return false }
+        var p = Project()
+        p.assets = [a]
+        p.width = a.width
+        p.height = a.height
+        p.fps = a.fps
+        let forward = Clip(trackID: p.videoTracks[0].id, kind: .video, assetID: a.id, start: 0, duration: 2)
+        var reverse = forward
+        reverse.id = UUID()
+        reverse.start = 2
+        reverse.reversed = true
+        reverse.sourceStart = a.duration - 2
+        p.clips = [forward, reverse]
+        model.load(p, url: nil)
+        let job = model.stabilizationJob
+        let ids = p.clips.map { $0.id.uuidString }
+        func run(_ name: String, _ args: [String:Any]) async throws {
+            _ = try await MCPTools.call(name, args, model: model, client: nil)
+            for _ in 0..<2000 {
+                if job.active == nil { break }
+                try await Task.sleep(nanoseconds: 30_000_000)
+            }
+            if job.active != nil || !job.failures.isEmpty { throw MCPToolError("Job failed \(job.failures)") }
+        }
+        func covered(_ c: Clip) -> Bool { c.stabilization?.covers(c, length: a.duration) == true }
+        do {
+            try await run("analyze_stabilization", ["clip_ids":ids, "mode":"Perspective", "force":true])
+            guard job.applied == 2, model.project.clips.allSatisfy(covered) else { return false }
+            model.undo()
+            guard model.project.clips.allSatisfy({ $0.stabilization == nil }) else { return false }
+            model.redo()
+            guard model.project.clips.allSatisfy(covered) else { return false }
+            log("WORKFLOW batch + undo/redo passed")
+            let keys = [["time":0.0, "value":0.0], ["time":1.5, "value":1.0]]
+            try await run("set_stabilization", ["clip_ids":ids, "keyframes":keys])
+            let saved = model.project
+            try JSONEncoder().encode(SavedDocument(project:saved)).write(to:output, options:.withoutOverwriting)
+            model.load(Project(), url:nil)
+            let doc = try JSONDecoder().decode(SavedDocument.self, from:Data(contentsOf:output))
+            model.load(doc.project, url:nil)
+            guard model.project.clips == saved.clips, let path = model.project.clip(reverse.id)?.stabilization,
+                  path.settings?.strength(at:0.75) == 0.5, path.samples.count > 2,
+                  path.sampleIndex(at:path.samples[2].time, backwards:true) == 1,
+                  FormatCheck.frame(model.project, media:model.media, at:2.3) != nil else { return false }
+            log("WORKFLOW save/reopen + keys + reverse frame passed")
+            var edit = model.project
+            _ = edit.split(ids:[reverse.id], at:3)
+            edit.setSpeed(ids:[forward.id], speed:2)
+            guard edit.clips.count == 3, edit.clip(forward.id)?.duration == 1,
+                  edit.clips.allSatisfy(covered) else { return false }
+            var cut = forward
+            cut.stabilization = path
+            cut.start = 8
+            cut.trimHead(to:8.5)
+            guard covered(cut) else { return false }
+            cut.duration += 0.5
+            guard !covered(cut) else { return false }
+            log("WORKFLOW split + speed + move + trim bounds passed")
+            try await run("reset_stabilization", ["clip_ids":ids])
+            try await run("analyze_stabilization", ["clip_ids":ids])
+            guard job.cacheHits == 2, job.applied == 2 else { return false }
+            try await run("get_stabilization", ["clip_ids":ids])
+            try await run("get_stabilization_status", [:])
+            let before = model.project.clips
+            _ = try StabilizationTools.call("analyze_stabilization", ["clip_ids":ids, "force":true], model:model)
+            try await Task.sleep(nanoseconds: 10_000_000)
+            try await run("cancel_stabilization", [:])
+            try await Task.sleep(nanoseconds: 150_000_000)
+            guard job.state == "cancelled", model.project.clips == before else { return false }
+            log("WORKFLOW disk cache + cancel + six MCP tools passed")
+            return true
+        } catch {
+            log("WORKFLOW error \(error)")
+            return false
+        }
+    }
+}
+
+extension SelfTest {
+    private static func legacyStabilizationCheck(_ source: URL, _ output: URL) -> Bool {
+        do {
+            let original = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: source))
+            var edited = original
+            edited.project.sanitize()
+            guard edited.project.clips.map(\.id) == original.project.clips.map(\.id) else { return false }
+            try JSONEncoder().encode(edited).write(to: output, options: .withoutOverwriting)
+            let saved = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: output))
+            guard saved.version == original.version, saved.project == edited.project else { return false }
+            log("LEGACY OK clips=\(saved.project.clips.count) assets=\(saved.project.assets.count)")
+            return true
+        } catch {
+            log("LEGACY failed \(error)")
+            return false
+        }
+    }
+
+    // Compare a half-resolution playback render with the decoded full-size
+    // export. Average blocks before comparing to tolerate codec/resampling noise.
+    private static func checkPreview(_ p: Project, media: MediaStore, output: URL) async throws -> Bool {
+        let size = CGSize(width: p.width/2, height: p.height/2)
+        guard let built = CompositionBuilder.build(project:p, media:media, renderSize:size, includeAudio:false) else { return false }
+        let file = AVURLAsset(url:output)
+        guard let track = try await file.loadTracks(withMediaType:.video).first else { return false }
+        let video = try AVAssetReader(asset:built.composition)
+        let encoded = try AVAssetReader(asset:file)
+        let settings = [kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange]
+        let preview = AVAssetReaderVideoCompositionOutput(videoTracks:built.composition.tracks(withMediaType:.video), videoSettings:settings)
+        preview.videoComposition = built.videoComposition
+        let decoded = AVAssetReaderTrackOutput(track:track, outputSettings:settings)
+        video.add(preview)
+        encoded.add(decoded)
+        guard video.startReading(), encoded.startReading() else { return false }
+        defer { video.cancelReading(); encoded.cancelReading() }
+        func blocks(_ buffer: CVPixelBuffer) -> [Double] {
+            guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                  CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return [] }
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+            let row = CVPixelBufferGetBytesPerRowOfPlane(buffer,0) / 2
+            guard let luma = CVPixelBufferGetBaseAddressOfPlane(buffer,0)?.assumingMemoryBound(to:UInt16.self) else { return [] }
+            var grid = [Double]()
+            for y in 0..<36 {
+                for x in 0..<64 {
+                    var sum = 0
+                    for j in (y*h/36)..<((y+1)*h/36) {
+                        for i in (x*w/64)..<((x+1)*w/64) { sum += Int(luma[j*row+i] >> 6) }
+                    }
+                    let count = ((x+1)*w/64-x*w/64) * ((y+1)*h/36-y*h/36)
+                    grid.append(Double(sum) / Double(count) / 876)
+                }
+            }
+            return grid
+        }
+        var n = 0, checked = 0, worst = 0.0
+        let expected = Int((p.duration*p.fps).rounded())
+        while let a = preview.copyNextSampleBuffer() {
+            guard let b = decoded.copyNextSampleBuffer(),
+                  abs(a.presentationTimeStamp.seconds-b.presentationTimeStamp.seconds) < 0.5/p.fps else {
+                log("PARITY timestamp mismatch frame=\(n)"); return false
+            }
+            if n % max(1,expected/8) == 0 || n == expected-1 {
+                guard let left = a.imageBuffer, let right = b.imageBuffer else { return false }
+                let l = blocks(left), r = blocks(right)
+                guard !l.isEmpty, l.count == r.count, (l.max() ?? 0) - (l.min() ?? 0) > 0.05 else { return false }
+                let mae = zip(l,r).reduce(0.0) { $0 + abs($1.0 - $1.1) } / Double(l.count)
+                worst = max(worst,mae)
+                checked += 1
+            }
+            n += 1
+        }
+        log("PARITY frames=\(n) checked=\(checked) maxBlockMAE=\(worst)")
+        return n == expected && checked > 0 && worst < 0.025 && decoded.copyNextSampleBuffer() == nil &&
+            encoded.status == .completed && video.status == .completed
     }
 }

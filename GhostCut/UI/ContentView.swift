@@ -66,6 +66,15 @@ struct ContentView: View {
         // (the drop above stays as a fallback).
         .overlay { WindowDropCatcher(model: model) }
         .preferredColorScheme(Theme.scheme)
+        .alert("Reanalyze stabilization?", isPresented: Binding(
+            get: { model.stabilizationPrompt != nil },
+            set: { if !$0 { model.stabilizationPrompt = nil } }
+        ), presenting: model.stabilizationPrompt) { prompt in
+            Button("Reanalyze") { model.stabilizationJob.enqueue(prompt.clips, in: model) }
+            Button("Not Now", role: .cancel) {}
+        } message: { prompt in
+            Text(prompt.message)
+        }
         .sheet(isPresented: $model.showExport) {
             ExportSheet(model: model)
         }
@@ -263,11 +272,7 @@ extension ToolbarContent {
     /// Opts a toolbar item out of the system's shared glass background where that exists.
     @ToolbarContentBuilder
     func withoutGlass() -> some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            sharedBackgroundVisibility(.hidden)
-        } else {
-            self
-        }
+        self
     }
 }
 

@@ -782,7 +782,7 @@ final class TimelineCanvas: NSView {
             let moved = overrides
             overrides = [:]
             if !moved.isEmpty {
-                model.mutate { proj in
+                model.commitTrim { proj in
                     for (id, c) in moved {
                         if let i = proj.index(of: id) { proj.clips[i] = c }
                     }

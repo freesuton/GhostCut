@@ -146,6 +146,7 @@ private struct ViewerPinchArea: NSViewRepresentable {
 struct PreviewView: View {
     @ObservedObject var model: EditorModel
     @ObservedObject var source: SourcePreviewState
+    @ObservedObject private var media: MediaStore
     @State private var moveStart: (x: Double, y: Double)?
     @State private var moveEditStart: (x: Bool, y: Bool) = (false, false)
     /// Magnification relative to the fitted picture. Keeping the fractional value retains small trackpad deltas.
@@ -156,6 +157,21 @@ struct PreviewView: View {
     init(model: EditorModel) {
         self.model = model
         self.source = model.sourcePreview
+        self.media = model.media
+    }
+
+    private var displayedSource: SourcePreviewState.Current? {
+        if var current = source.current {
+            if current.asset.kind != .image { return current }
+            if let photo = media.still(current.asset.id) {
+                current.image = photo
+                return current
+            }
+        }
+        if let video = source.selectedVideo { return video }
+        guard let id = source.selectedPhotoID, let asset = model.project.asset(id),
+              let photo = media.still(id) else { return nil }
+        return SourcePreviewState.Current(asset: asset, time: 0, image: photo)
     }
 
     private var visualSelection: [Clip] {
@@ -179,19 +195,25 @@ struct PreviewView: View {
 
     var body: some View {
         GeometryReader { geo in
+            let sourceVideo = source.selectedVideo
+            let sourceTimelineHeight = sourceVideo == nil ? 0 : SourceVideoTimeline.height
             let viewport = CGSize(width: max(0, geo.size.width - 2 * Self.inset),
-                                  height: max(0, geo.size.height - Self.inset - TransportBar.height))
+                                  height: max(0, geo.size.height - Self.inset - TransportBar.height - sourceTimelineHeight))
             let aspect = model.project.aspect
             let percent = ViewerZoom.percent(zoom)
             let w = ViewerZoom.width(in: viewport, aspect: aspect, percent: percent)
             let h = w / aspect
             let overflows = w > viewport.width + 0.5 || h > viewport.height + 0.5
+            let sourceFrame = displayedSource
 
             VStack(spacing: 0) {
                 ScrollView([.horizontal, .vertical]) {
-                    picture(w: w, h: h)
+                    picture(w: w, h: h, sourceFrame: sourceFrame)
                         .background { if !overflows { MagicAnchor(key: "viewer") } }
                         .frame(minWidth: viewport.width, minHeight: viewport.height)
+                        .overlay {
+                            selectionOutline(pictureSize: CGSize(width: w, height: h), sourceFrame: sourceFrame)
+                        }
                 }
                 .defaultScrollAnchor(.center)
                 .scrollIndicators(.visible)
@@ -206,34 +228,48 @@ struct PreviewView: View {
                 .padding(.horizontal, Self.inset)
                 .padding(.top, Self.inset)
 
+                if let sourceVideo {
+                    SourceVideoTimeline(video: sourceVideo) { time, dragging in
+                        source.seekSelectedVideo(to: time, media: media, dragging: dragging)
+                    }
+                    .id(sourceVideo.asset.id)
+                    .padding(.horizontal, Self.inset)
+                }
                 TransportBar(model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
             }
         }
         .background(model.viewerOnly ? Color.black : Theme.bg)
     }
 
-    @ViewBuilder private func picture(w: CGFloat, h: CGFloat) -> some View {
+    @ViewBuilder private func selectionOutline(pictureSize: CGSize, sourceFrame: SourcePreviewState.Current?) -> some View {
+        let selected = sourceFrame == nil ? visualSelection : []
+        let selectedSource = sourceFrame.flatMap { current -> CGSize? in
+            guard model.mediaSelection.contains(current.asset.id), let image = current.image else { return nil }
+            return CGSize(width: image.width, height: image.height)
+        }
+        if !model.viewerOnly, !selected.isEmpty || selectedSource != nil {
+            ViewerSelectionOutline(project: model.project, clock: model.clock, clips: selected,
+                                   sourceSize: selectedSource, pictureSize: pictureSize)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func picture(w: CGFloat, h: CGFloat, sourceFrame: SourcePreviewState.Current?) -> some View {
                 let clip = target
-                let selected = source.current == nil ? visualSelection : []
-                let selectedSource = source.current.flatMap { current -> CGSize? in
-                    guard model.mediaSelection.contains(current.asset.id), let image = current.image else { return nil }
-                    return CGSize(width: image.width, height: image.height)
-                }
                 ZStack(alignment: .topLeading) {
                     PreviewSurfaceView(model: model)
                         .frame(width: w, height: h)
-                    // Nothing on the timeline yet: say how to start, and take a click as "import". Not while
-                    // a Media item is hovered: its frame is drawn underneath, by the player, once skimming rests.
-                    if model.project.clips.isEmpty, source.current == nil {
+                    // Nothing on the timeline or in the source viewer: show the import prompt.
+                    if model.project.clips.isEmpty, sourceFrame == nil {
                         EmptyViewerPrompt(hasMedia: !model.project.assets.isEmpty) { model.showImportPanel() }
                             .frame(width: w, height: h)
                     }
-                    // A library item being hover-scrubbed shows here, labelled so it isn't mistaken for the edit.
-                    if let s = source.current {
+                    if let s = sourceFrame {
                         SourceFrame(current: s).frame(width: w, height: h)
                     }
                     // The picked clip's mask, to size, move and turn, while it's stopped.
-                    if let c = clip, c.isTransformable, let m = c.mask, m.on, !model.isPlaying, source.current == nil {
+                    if let c = clip, c.isTransformable, let m = c.mask, m.on, !model.isPlaying, sourceFrame == nil {
                         MaskHandles(model: model, clip: c, mask: m, w: w, h: h)
                     }
                 }
@@ -243,10 +279,6 @@ struct PreviewView: View {
                         // Draw inside the canvas so the viewport cannot clip the border at Fit.
                         Rectangle().strokeBorder(Color.black.opacity(0.7), lineWidth: 2.5)
                         Rectangle().strokeBorder(Color.white.opacity(0.52), lineWidth: 1)
-                        if !model.viewerOnly, !selected.isEmpty || selectedSource != nil {
-                            ViewerSelectionOutline(project: model.project, clock: model.clock, clips: selected,
-                                                   sourceSize: selectedSource, size: CGSize(width: w, height: h))
-                        }
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -256,6 +288,7 @@ struct PreviewView: View {
                 .gesture(
                     DragGesture(minimumDistance: 2, coordinateSpace: .named("viewer"))
                         .onChanged { v in
+                            guard sourceFrame == nil else { return }
                             // Picked captions: all of them move together, as they share one place.
                             if target == nil, model.captionsFocused || !model.captionSelection.isEmpty, let style = model.project.captions?.style {
                                 if moveStart == nil { moveStart = (style.across, style.y) }
@@ -288,13 +321,7 @@ struct PreviewView: View {
                                     let atStartX = tf.xMove.map { u >= -1e-3 && u <= c.duration + 1e-3 && $0.amount(at: u) <= 0.001 } ?? false
                                     let atStartY = tf.yMove.map { u >= -1e-3 && u <= c.duration + 1e-3 && $0.amount(at: u) <= 0.001 } ?? false
                                     moveEditStart = (atStartX, atStartY)
-                                    // If parked on the start plateau of an X/Y move, dragging sets its Start framing;
-                                    // otherwise jump to the zoomed/target framing and edit the target X/Y.
-                                    if !atStartX && !atStartY {
-                                        if tf.zoom != nil { model.showZoomed(c.id) }
-                                        else if tf.xMove != nil { model.showAxisTarget(c.id, axis: .x) }
-                                        else if tf.yMove != nil { model.showAxisTarget(c.id, axis: .y) }
-                                    }
+                                    // Keep the viewer on the current frame while editing the start or target offset.
                                     let sx = atStartX ? (tf.xMove?.from ?? tf.zoomedOffset.x) : tf.zoomedOffset.x
                                     let sy = atStartY ? (tf.yMove?.from ?? tf.zoomedOffset.y) : tf.zoomedOffset.y
                                     moveStart = (sx, sy)
@@ -329,54 +356,28 @@ struct PreviewView: View {
     }
 }
 
-/// Selection bounds in viewer coordinates. The canvas and selection guides are drawn over the preview only.
+/// Draws the full selection in the scroll view's content, including the area around the picture.
 private struct ViewerSelectionOutline: View {
     let project: Project
     @ObservedObject var clock: Clock
     let clips: [Clip]
     let sourceSize: CGSize?
-    let size: CGSize
+    let pictureSize: CGSize
 
     var body: some View {
-        let canvas = CGRect(origin: .zero, size: size)
+        let canvas = CGRect(origin: .zero, size: pictureSize)
         let time = Double(clock.frame) / max(project.fps, 1)
         let boxes = sourceSize.map { [AVMakeRect(aspectRatio: $0, insideRect: canvas)] }
             ?? clips.compactMap { bounds(of: $0, at: time, in: canvas) }
 
-        Canvas { context, _ in
-            var context = context
-            context.clip(to: Path(canvas))
-            for region in boxes {
-                let edge = Self.visibleEdges(of: region, in: canvas)
-                guard !edge.isEmpty else { continue }
+        Canvas { context, size in
+            let dx = (size.width - pictureSize.width) / 2
+            let dy = (size.height - pictureSize.height) / 2
+            for region in boxes where !region.isEmpty {
+                let inset = min(2.5, region.width / 4, region.height / 4)
+                let edge = Path(region.offsetBy(dx: dx, dy: dy).insetBy(dx: inset, dy: inset))
                 context.stroke(edge, with: .color(.black.opacity(0.85)), lineWidth: 3.5)
                 context.stroke(edge, with: .color(Color(hex: 0x62DDF5)), lineWidth: 1.5)
-            }
-        }
-    }
-
-    private static func visibleEdges(of region: CGRect, in canvas: CGRect) -> Path {
-        let overlap = region.intersection(canvas)
-        guard !overlap.isEmpty else { return Path() }
-        let inset = min(2.5, overlap.width / 4, overlap.height / 4)
-        if canvas.contains(region) { return Path(region.insetBy(dx: inset, dy: inset)) }
-
-        // An edge at the canvas boundary is still real. A side outside the canvas leaves an open end.
-        let left = region.minX >= canvas.minX
-        let right = region.maxX <= canvas.maxX
-        let top = region.minY >= canvas.minY
-        let bottom = region.maxY <= canvas.maxY
-        let minX = overlap.minX + (left ? inset : 0)
-        let maxX = overlap.maxX - (right ? inset : 0)
-        let minY = overlap.minY + (top ? inset : 0)
-        let maxY = overlap.maxY - (bottom ? inset : 0)
-        let topLeft = CGPoint(x: minX, y: minY), topRight = CGPoint(x: maxX, y: minY)
-        let bottomLeft = CGPoint(x: minX, y: maxY), bottomRight = CGPoint(x: maxX, y: maxY)
-        return Path { path in
-            for (isVisible, start, end) in [(top, topLeft, topRight), (bottom, bottomLeft, bottomRight),
-                                            (left, topLeft, bottomLeft), (right, topRight, bottomRight)] where isVisible {
-                path.move(to: start)
-                path.addLine(to: end)
             }
         }
     }
@@ -435,7 +436,7 @@ private struct MaskHandles: View {
 
     /// A point in the mask's own frame (unturned, from its centre, in viewer points at the picture's size) where it shows.
     private func local(_ lx: CGFloat, _ ly: CGFloat) -> CGPoint {
-        let a = mask.rotation * .pi / 180
+        let a = CGFloat(mask.rotation) * .pi / 180
         let rx = lx * cos(a) - ly * sin(a), ry = lx * sin(a) + ly * cos(a)
         let c = view(mask.x, mask.y), s = placed.scale
         return CGPoint(x: c.x + rx * s, y: c.y + ry * s)
@@ -468,7 +469,7 @@ private struct MaskHandles: View {
     /// An edge dragged: the mask grows or shrinks across that way (both edges, from its middle).
     private func resize(_ d: CGSize, dx: CGFloat, dy: CGFloat) {
         guard let s = start else { return }
-        let a = s.rotation * .pi / 180, k = placed.scale
+        let a = CGFloat(s.rotation) * .pi / 180, k = placed.scale
         // The drag in the mask's own (unturned) frame.
         let lx = (d.width * cos(a) + d.height * sin(a)) / k
         let ly = (-d.width * sin(a) + d.height * cos(a)) / k
@@ -523,6 +524,68 @@ private struct MaskHandles: View {
                     start = nil
                     model.commitLive()
                 })
+    }
+}
+
+private struct SourceVideoTimeline: View {
+    static let height: CGFloat = 34
+
+    let video: SourcePreviewState.Current
+    let seek: (Double, Bool) -> Void
+    @ObservedObject private var themes = ThemeStore.shared
+
+    var body: some View {
+        let fps = video.frameRate
+        let position = Timecode.string(video.time, fps: fps)
+        let duration = Timecode.string(video.asset.duration, fps: fps)
+
+        HStack(spacing: 8) {
+            Text("Source")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textDim)
+            track
+                .accessibilityRepresentation {
+                    Slider(value: Binding(get: { video.time }, set: { seek($0, false) }),
+                           in: 0...max(1 / fps, video.lastFrameTime))
+                        .disabled(video.lastFrameTime == 0)
+                        .accessibilityLabel("Source video position")
+                        .accessibilityValue("\(position) / \(duration)")
+                }
+                .help("Move through the selected video")
+            Text("\(position) / \(duration)")
+                .font(Theme.mono(10, .regular))
+                .foregroundStyle(Theme.textDim)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityHidden(true)
+        }
+        .frame(height: Self.height)
+    }
+
+    private var track: some View {
+        GeometryReader { geo in
+            let inset: CGFloat = 5
+            let width = max(1, geo.size.width - 2 * inset)
+            let last = video.lastFrameTime
+            let fraction = last > 0 ? video.time / last : 0
+            let cursor = inset + width * fraction
+
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.control).frame(height: 4)
+                Capsule().fill(Theme.textDim).frame(width: cursor, height: 4)
+                RoundedRectangle(cornerRadius: 2).fill(Theme.text)
+                    .frame(width: 4, height: 14)
+                    .position(x: cursor, y: geo.size.height / 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { seek(last * min(1, max(0, ($0.location.x - inset) / width)), true) }
+                    .onEnded { seek(last * min(1, max(0, ($0.location.x - inset) / width)), false) }
+            )
+            .allowsHitTesting(last > 0)
+        }
     }
 }
 
@@ -654,7 +717,7 @@ private struct SourceFrame: View {
 
     var body: some View {
         let a = current.asset
-        let fps = a.fps > 1 ? a.fps : 30
+        let fps = current.frameRate
         ZStack(alignment: .topLeading) {
             // Until its first frame is decoded, the viewer's own picture stays showing underneath
             // rather than going black.
@@ -668,8 +731,10 @@ private struct SourceFrame: View {
             HStack(spacing: 6) {
                 // Trimming a clip's edge: just the time (the clip is the one being dragged).
                 if current.note == nil { Text(a.name).font(.system(size: 11.5, weight: .semibold)) }
-                Text(Timecode.string(current.time, fps: fps)).font(Theme.mono(11.5, .regular))
-                    .foregroundStyle(Color(hex: current.note == nil ? 0x9A9A96 : 0xF2F2F0))
+                if a.kind != .image {
+                    Text(Timecode.string(current.time, fps: fps)).font(Theme.mono(11.5, .regular))
+                        .foregroundStyle(Color(hex: current.note == nil ? 0x9A9A96 : 0xF2F2F0))
+                }
             }
             // On the picture, so light type in every theme.
             .foregroundStyle(Color(hex: 0xF2F2F0))
