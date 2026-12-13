@@ -51,6 +51,7 @@ struct TimelineToolbar: View {
                 RangeReadout(model: model).padding(.leading, 4)
             }
             Spacer()
+            TimelineAgentActivity()
             ToggleChip(title: "Strip", on: model.thumbnails, help: "Filmstrip: pictures in clips. Off shows clips as flat color by type") { model.thumbnails.toggle() }
             ToggleChip(title: "Snap", on: model.snapping, help: "Snapping (S)") { model.snapping.toggle() }
             ToggleChip(title: "Sticky", on: model.sticky, help: "Sticky Edges (R): clips touching a clip that changes length move with it") { model.sticky.toggle() }
@@ -62,6 +63,23 @@ struct TimelineToolbar: View {
         .padding(.horizontal, 12)
         .frame(height: 44)
         .background(Theme.panel).panelTopLight()
+    }
+}
+
+private struct TimelineAgentActivity: View {
+    @ObservedObject private var server = MCPServer.shared
+
+    var body: some View {
+        let names = Set(server.clients.values.filter { $0.activeCalls > 0 }.map(\.name)).sorted()
+        if !names.isEmpty {
+            let label = names.joined(separator: ", ")
+            Label(label, systemImage: "sparkles")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textDim)
+                .lineLimit(1)
+                .layoutPriority(-1)
+                .help("Agent requests in progress or waiting: \(label)")
+        }
     }
 }
 

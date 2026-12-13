@@ -24,12 +24,12 @@ final class AgentPresence {
     static let linger = 12.0
 
     /// Leaves an agent's cursor at a point (overlay coordinates: from the window's top-left).
-    func park(_ name: String, color: NSColor, at point: CGPoint, in host: NSWindow) {
+    func park(_ id: String, name: String, color: NSColor, at point: CGPoint, in host: NSWindow) {
         attach(to: host)
-        var p = parked.removeValue(forKey: name) ?? makeParked(name, color: color, scale: host.backingScaleFactor)
+        var p = parked.removeValue(forKey: id) ?? makeParked(name, color: color, scale: host.backingScaleFactor)
         p.at = point
         p.since = CACurrentMediaTime()
-        parked[name] = p
+        parked[id] = p
         tick()
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
@@ -39,8 +39,8 @@ final class AgentPresence {
     }
 
     /// Takes an agent's cursor back for its next edit; returns where it was, if it's still around.
-    func take(_ name: String) -> CGPoint? {
-        guard let p = parked.removeValue(forKey: name) else { return nil }
+    func take(_ id: String) -> CGPoint? {
+        guard let p = parked.removeValue(forKey: id) else { return nil }
         p.cursor.removeFromSuperlayer()
         p.tag.removeFromSuperlayer()
         return p.at
@@ -94,14 +94,14 @@ final class AgentPresence {
         let now = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (name, p) in parked {
+        for (id, p) in parked {
             let age = now - p.since
             if age > Self.linger + 0.5 {
-                _ = take(name)
+                _ = take(id)
                 continue
             }
             // A slow bob, so it reads as waiting rather than stuck.
-            let bob = CGFloat(sin(now * 2.2 + Double(name.hashValue % 7))) * 2
+            let bob = CGFloat(sin(now * 2.2 + Double(id.hashValue % 7))) * 2
             let fade = Float(max(0, min(1, (Self.linger + 0.5 - age) / 0.5)))
             p.cursor.position = CGPoint(x: p.at.x, y: p.at.y + bob)
             p.tag.position = CGPoint(x: p.at.x + 10 + p.tag.bounds.width / 2, y: p.at.y + 26 + bob)

@@ -17,10 +17,20 @@ final class MagicAgent: ObservableObject {
 
     /// The Magic popover's tabs: an AI, or the built-in cut on this Mac.
     enum Tab: String, CaseIterable, Identifiable {
-        case claude, chatgpt, local
+        case claude, chatgpt, local, gemini, antigravity, deepseek
         var id: String { rawValue }
         var kind: Kind? { self == .claude ? .claude : self == .chatgpt ? .chatgpt : nil }
-        var name: String { kind?.name ?? "Local" }
+        // Desktop MCP clients handle the request in their own chat. Only the two
+        // built-in draft runners have a Kind and may use the model/effort controls.
+        var client: AgentApp? {
+            switch self {
+            case .gemini: .gemini
+            case .antigravity: .antigravity
+            case .deepseek: .deepseek
+            case .claude, .chatgpt, .local: nil
+            }
+        }
+        var name: String { client?.cursorName ?? kind?.name ?? "Local" }
     }
 
     /// What an AI said when it finished, shown under the Magic button.

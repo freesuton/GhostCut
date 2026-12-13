@@ -604,7 +604,7 @@ private struct MagicSettings: View {
 
     /// Claude Code only when it's on this Mac.
     private var apps: [AgentApp] {
-        [.chatgpt, .claude, .claudeCode].filter { $0 != .claudeCode || connect.states[$0] != .missing }
+        [.chatgpt, .claude, .claudeCode, .gemini, .antigravity, .deepseek].filter { $0 != .claudeCode || connect.states[$0] != .missing }
     }
 
     var body: some View {
@@ -616,7 +616,7 @@ private struct MagicSettings: View {
                     SectionLabel(text: "Magic")
                     VStack(spacing: 0) {
                         ToggleRow(title: "Enable Magic",
-                                  note: "Magic makes an edit for you: a quick cut on this Mac, or one Claude or ChatGPT works out from what you ask. Off hides the Magic button.",
+                                  note: "Ask an AI app to edit or make a quick cut on this Mac. Turn this off to hide the Magic button.",
                                   isOn: $magicEnabled, boxed: false)
                         Divider().overlay(Theme.stroke)
                         ToggleRow(title: "Show Magic at work",
@@ -637,7 +637,7 @@ private struct MagicSettings: View {
                         }
                     }
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
-                    Text("Connected apps use your own Claude or ChatGPT plan; no API key needed. Disconnecting stops GhostCut answering that app, for Magic and for edits you ask for in the app.")
+                    Text("Sign in through each app. Ask it to edit the open project using GhostCut’s MCP tools. You can also write a request in Magic and continue in a connected app.")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -654,12 +654,14 @@ private struct MagicSettings: View {
                     if let problem = server.problem, server.enabled {
                         Text(problem).font(.system(size: 11.5)).foregroundStyle(Color(hex: 0xE5735C))
                     }
-                    // Only agents that have done something in the last minute.
+                    // Keep active tool calls visible even when an export takes longer than a minute.
                     TimelineView(.periodic(from: .now, by: 5)) { context in
-                        let active = server.clients.values.filter { context.date.timeIntervalSince($0.lastSeen) < 60 }
+                        let working = server.clients.values.filter { $0.activeCalls > 0 }
+                        let recent = server.clients.values.filter { context.date.timeIntervalSince($0.lastSeen) < 60 }
+                        let active = working.isEmpty ? recent : working
                         if !active.isEmpty {
                             HStack(spacing: 10) {
-                                Text("Working now:").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                                Text(working.isEmpty ? "Recently active" : "Requests in progress").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
                                 ForEach(active.sorted { $0.lastSeen > $1.lastSeen }) { c in
                                     HStack(spacing: 5) {
                                         Circle().fill(Color(nsColor: MCPTools.color(for: c.name))).frame(width: 7, height: 7)
@@ -764,11 +766,7 @@ private struct AppRow: View {
     let connect: AgentConnect
 
     private var icon: NSImage? {
-        let id: String? = switch app {
-        case .claude, .claudeCode: AgentConnect.claudeBundleID
-        case .chatgpt: AgentConnect.chatgptBundleIDs.first { AgentConnect.appURL($0) != nil }
-        }
-        guard let id, let url = AgentConnect.appURL(id) else { return nil }
+        guard let url = app.desktopURL else { return nil }
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
@@ -777,6 +775,13 @@ private struct AppRow: View {
         case (_, .missing): "Not on this Mac."
         case (_, .working): "One moment…"
         case (_, .failed(let message)): message
+        case (.gemini, .ready): "Creates a Local MCP file to import in Gemini."
+        case (.gemini, .waiting): "In Gemini, choose Custom Apps → Local MCP → Import JSON Config. Select GhostCut.json and allow network access for the local connection."
+        case (.gemini, .connected): "Connected. Use Task mode or mention GhostCut in Gemini."
+        case (.antigravity, .ready): "Adds GhostCut to Antigravity, its IDE and CLI."
+        case (.deepseek, .ready): "Adds GhostCut to the DeepSeek Harness desktop profile."
+        case (.antigravity, .connected), (.deepseek, .connected):
+            "Configured. Refresh MCP tools or start a new session."
         case (.claude, .ready):
             connect.claudeAppOff && connect.claudeExtensionInstalled
                 ? "Disconnected. To remove GhostCut from Claude too, use Claude's Settings > Extensions."
@@ -796,6 +801,7 @@ private struct AppRow: View {
             Group {
                 if let icon { Image(nsImage: icon).resizable() } else {
                     RoundedRectangle(cornerRadius: 7).fill(Theme.raised)
+                        .overlay(Image(systemName: "app.connected.to.app.below.fill").foregroundStyle(Theme.textDim))
                 }
             }
             .frame(width: 32, height: 32)
@@ -825,6 +831,11 @@ private struct AppRow: View {
             }
         case .working:
             ProgressView().controlSize(.small).frame(width: 60)
+        case .waiting where app == .gemini:
+            HStack(spacing: 6) {
+                PillButton(title: "Cancel", prominent: false) { connect.disconnect(app) }
+                PillButton(title: "Show File", prominent: true) { connect.showGeminiConfig() }
+            }
         case .waiting:
             HStack(spacing: 6) {
                 PillButton(title: "Cancel", prominent: false) { connect.cancelWaiting() }

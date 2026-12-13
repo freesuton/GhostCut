@@ -125,17 +125,20 @@ final class MagicShow: NSObject {
     /// Someone outside the app (an AI agent connected over MCP) whose edits are played by one named
     /// cursor that stays where it stops.
     struct Performer {
+        let id: String
         let name: String
         let color: NSColor
         /// Where its cursor was left last time; nil starts from the Magic button.
-        let start: CGPoint?
+        var start: CGPoint? = nil
         let done: (CGPoint?) -> Void
     }
 
     /// Plays some edits, one after another, with one agent's cursor. Calls `done` with where the
     /// cursor ended up. Waits for any other show to finish first.
-    static func perform(model: EditorModel, edits: [MagicEdit], as performer: Performer) async {
+    static func perform(model: EditorModel, edits: [MagicEdit], as queued: Performer) async {
         while current != nil || MagicState.shared.busy { try? await Task.sleep(nanoseconds: 50_000_000) }
+        var performer = queued
+        performer.start = AgentPresence.shared.take(performer.id)
         guard !edits.isEmpty else {
             performer.done(performer.start)
             return
@@ -1614,7 +1617,7 @@ final class MagicShow: NSObject {
             model.rebuildSuspended = false
             Self.current = nil
             let end = agents.first?.slots.last.map { points($0).1 }
-            if let end { AgentPresence.shared.park(performer.name, color: performer.color, at: end, in: window) }
+            if let end { AgentPresence.shared.park(performer.id, name: performer.name, color: performer.color, at: end, in: window) }
             performer.done(end)
             return
         }

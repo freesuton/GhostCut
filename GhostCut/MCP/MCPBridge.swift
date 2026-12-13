@@ -13,6 +13,7 @@ enum MCPBridge {
         let endpoint = URL(string: MCPServer.endpoint)!
         var session: String?
         var launched = false
+        var clientName: String?
         // Which app started this (from its launcher), so GhostCut can turn away a disconnected one.
         let args = CommandLine.arguments
         let from = args.firstIndex(of: "--from").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
@@ -26,6 +27,7 @@ enum MCPBridge {
             req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
             if let session { req.setValue(session, forHTTPHeaderField: "Mcp-Session-Id") }
             if let from { req.setValue(from, forHTTPHeaderField: "X-GhostCut-From") }
+            if let clientName { req.setValue(clientName, forHTTPHeaderField: "X-GhostCut-Client-Name") }
             let done = DispatchSemaphore(value: 0)
             var body: Data?, status = 0
             URLSession.shared.dataTask(with: req) { data, response, _ in
@@ -62,6 +64,12 @@ enum MCPBridge {
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             let id = json?["id"]
             let method = json?["method"] as? String ?? ""
+            if method == "initialize",
+               let params = json?["params"] as? [String: Any],
+               let info = params["clientInfo"] as? [String: Any],
+               let name = info["name"] as? String {
+                clientName = String(name.prefix(100)).addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+            }
             var reply: Data?
             // Anything but using a tool: GhostCut's own answer if it's open; with it closed, answered here (what
             // it would say, or that it doesn't do that), and GhostCut isn't opened.

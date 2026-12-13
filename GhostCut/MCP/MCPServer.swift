@@ -16,6 +16,7 @@ final class MCPServer: ObservableObject {
         let id: String
         var name: String
         var lastSeen: Date
+        var activeCalls = 0
     }
 
     @Published private(set) var running = false
@@ -150,7 +151,16 @@ final class MCPServer: ObservableObject {
             let err = Self.error(nil, -32700, "Parse error")
             return send("400 Bad Request", (try? JSONSerialization.data(withJSONObject: err)) ?? Data(), headers: ["Content-Type": "application/json"])
         }
-        // The Claude app, disconnected in GhostCut's Settings: say so instead of working.
+        let source = req.headers["x-ghostcut-from"]
+        if let app = AgentConnect.shared.disconnectedClient(from: source) {
+            guard json["id"] != nil else { return send("202 Accepted") }
+            let err = Self.error(json["id"], -32001, "Reconnect \(app.title) in GhostCut > Settings > Magic.")
+            return send("200 OK", (try? JSONSerialization.data(withJSONObject: err)) ?? Data(), headers: ["Content-Type": "application/json"])
+        }
+        if source == "gemini", json["method"] as? String == "initialize" {
+            AgentConnect.shared.confirmGeminiImport()
+        }
+
         if req.headers["x-ghostcut-from"] == "claude-app", AgentConnect.shared.claudeAppOff {
             guard json["id"] != nil else { return send("202 Accepted") }
             let err = Self.error(json["id"], -32001, "GhostCut is disconnected from Claude. To use it again, connect Claude in GhostCut > Settings > Magic.")
@@ -158,34 +168,67 @@ final class MCPServer: ObservableObject {
         }
         var session = req.headers["mcp-session-id"]
         let method = json["method"] as? String ?? ""
-        if method == "initialize" {
-            session = UUID().uuidString
-            let info = (json["params"] as? [String: Any])?["clientInfo"] as? [String: Any]
-            // Magic's own agent isn't listed as a connected app.
-            if draftToken == nil {
-                clients[session!] = Client(id: session!, name: Self.displayName(info?["name"] as? String ?? "Agent"), lastSeen: Date())
+        let info = (json["params"] as? [String: Any])?["clientInfo"] as? [String: Any]
+        let announced = method == "initialize" ? info?["name"] as? String : nil
+        let bridged = req.headers["x-ghostcut-client-name"]?.removingPercentEncoding
+        let suppliedName = Self.clientName(from: req.headers["x-ghostcut-from"], reported: announced ?? bridged)
+
+        if method == "initialize" { session = UUID().uuidString }
+        // Draft clients belong to the Magic panel. Track external tool calls even if a
+        // client sends one without a session header, but do not keep those clients afterward.
+        let trackingID = draftToken == nil ? (session ?? (method == "tools/call" && json["id"] != nil ? UUID().uuidString : nil)) : nil
+        var requestClient: Client?
+        if let trackingID {
+            var client = clients[trackingID] ?? Client(id: trackingID, name: "Agent", lastSeen: Date())
+            if let suppliedName { client.name = suppliedName }
+            client.lastSeen = Date()
+            if method == "tools/call", json["id"] != nil { client.activeCalls += 1 }
+            clients[trackingID] = client
+            requestClient = client
+        }
+        defer {
+            if let trackingID, method == "tools/call", json["id"] != nil {
+                if session == nil {
+                    clients[trackingID] = nil
+                } else if var client = clients[trackingID] {
+                    client.activeCalls = max(0, client.activeCalls - 1)
+                    client.lastSeen = Date()
+                    clients[trackingID] = client
+                }
             }
-        } else if draftToken == nil, let s = session {
-            if clients[s] == nil { clients[s] = Client(id: s, name: "Agent", lastSeen: Date()) }
-            clients[s]?.lastSeen = Date()
         }
         // Notifications get no reply.
         guard json["id"] != nil else { return send("202 Accepted") }
-        let reply = await MCPHandler.handle(json, client: session.flatMap { clients[$0] }, draft: draftToken)
+        let reply = await MCPHandler.handle(json, client: requestClient, draft: draftToken)
         let body = (try? JSONSerialization.data(withJSONObject: reply)) ?? Data()
         var headers = ["Content-Type": "application/json"]
         if let session { headers["Mcp-Session-Id"] = session }
         send("200 OK", body, headers: headers)
     }
 
-    /// What to call an agent on its cursor.
-    static func displayName(_ raw: String) -> String {
-        let s = raw.lowercased()
-        if s.contains("claude") { return "Claude" }
-        if s.contains("codex") { return "Codex" }
-        if s.contains("chatgpt") || s.contains("openai") { return "ChatGPT" }
-        let words = raw.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
+    /// Launcher names survive app restarts. Direct connections can announce a name at initialize.
+    static func clientName(from launcher: String?, reported: String?) -> String? {
+        switch launcher?.lowercased() {
+        case "claude-app", "claude-code": return "Claude"
+        case "codex": return "Codex"
+        case "chatgpt": return "ChatGPT"
+        case "gemini": return "Gemini"
+        case "antigravity": return "Antigravity"
+        case "deepseek": return "DeepSeek"
+        default: break
+        }
+        guard let reported else { return nil }
+        let readable = reported.components(separatedBy: .controlCharacters).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !readable.isEmpty, readable.lowercased() != "agent" else { return nil }
+        let name = readable.lowercased()
+        if name.contains("claude") { return "Claude" }
+        if name.contains("antigravity") { return "Antigravity" }
+        if name.contains("gemini") { return "Gemini" }
+        if name.contains("deepseek") { return "DeepSeek" }
+        if name.contains("codex") { return "Codex" }
+        if name.contains("chatgpt") || name.contains("openai") { return "ChatGPT" }
+        return String(readable.prefix(36))
     }
 
     static func error(_ id: Any?, _ code: Int, _ message: String) -> [String: Any] {

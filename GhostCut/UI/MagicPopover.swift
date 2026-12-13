@@ -1,9 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Magic button's popover. A switch (like the timeline's select and cut tools) picks Claude,
-/// ChatGPT or Local. An AI that's ready shows the prompt; one that isn't walks through connecting it
-/// right here. Disconnecting lives in AI Agents.
+/// Magic can run a draft, open a connected MCP client, or make a local cut.
 struct MagicPopover: View {
     @ObservedObject var model: EditorModel
     @ObservedObject var ai: MagicAgent
@@ -44,7 +42,10 @@ struct MagicPopover: View {
     // MARK: What the tab shows
 
     @ViewBuilder private var content: some View {
-        if let kind = ai.tab.kind {
+        if let client = ai.tab.client {
+            ClientPane(model: model, ai: ai, app: client, close: close)
+                .id(client)
+        } else if let kind = ai.tab.kind {
             if justConnected == kind {
                 Centered(logo: AppLogo(kind: kind, size: 36), title: "\(kind.name) is connected",
                          text: kind == .claude ? "Tell it what to make. You can disconnect any time in AI Agents."
@@ -193,12 +194,12 @@ struct MagicPopover: View {
 
 // MARK: Pieces
 
-/// Claude, ChatGPT or Local, in the style of the timeline's select and cut switch.
+/// Keep every provider visible at the original popover width.
 private struct AITabs: View {
     @Binding var selection: MagicAgent.Tab
 
     var body: some View {
-        HStack(spacing: 2) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
             ForEach(MagicAgent.Tab.allCases) { tab in
                 AITab(tab: tab, on: selection == tab) { selection = tab }
             }
@@ -217,7 +218,9 @@ private struct AITab: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let kind = tab.kind {
+                if let client = tab.client {
+                    ClientLogo(client: client, size: 15).opacity(on ? 1 : 0.8)
+                } else if let kind = tab.kind {
                     AppLogo(kind: kind, size: 15).opacity(on ? 1 : 0.8)
                 } else {
                     // Local runs on Apple Intelligence: Apple's mark, as the other tabs show their maker's.
@@ -225,7 +228,7 @@ private struct AITab: View {
                         .frame(width: 15, height: 15)
                         .offset(y: -1.5)
                 }
-                Text(tab.name).font(.system(size: 11.5, weight: .semibold))
+                Text(tab.name).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.9)
             }
             .foregroundStyle(on || hovering ? Theme.text : Theme.textDim)
             .frame(maxWidth: .infinity)
@@ -235,8 +238,147 @@ private struct AITab: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(tab.name)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+private struct ClientLogo: View {
+    let client: AgentApp
+    let size: CGFloat
+
+    var body: some View {
+        if let url = client.desktopURL {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable().interpolation(.high).frame(width: size, height: size)
+        } else {
+            Image(systemName: client == .gemini ? "sparkle" : client == .antigravity ? "chevron.up" : "water.waves")
+                .font(.system(size: size * 0.68, weight: .bold))
+                .foregroundStyle(Color(nsColor: MCPTools.color(for: client.cursorName)))
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+private struct ClientPane: View {
+    @ObservedObject var model: EditorModel
+    @ObservedObject var ai: MagicAgent
+    @ObservedObject var connections = AgentConnect.shared
+    @ObservedObject var server = MCPServer.shared
+    let app: AgentApp
+    let close: () -> Void
+    @State private var problem: String?
+
+    private var logo: ClientLogo { ClientLogo(client: app, size: 36) }
+    private var state: AgentConnect.State { connections.states[app] ?? .working }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            switch state {
+            case .working:
+                ProgressView().controlSize(.small).frame(height: 110)
+            case .missing:
+                Centered(logo: logo, title: "Get \(app.title)",
+                         text: "Install \(app.title) on this Mac, then return here to connect GhostCut.") {
+                    PillButton(title: "Download \(app.title)", prominent: true) {
+                        if let url = app.download { NSWorkspace.shared.open(url) }
+                    }
+                }
+            case .waiting:
+                Centered(logo: logo, title: "Finish in Gemini",
+                         text: "In Custom Apps, choose Local MCP → Import JSON Config. Select GhostCut.json and allow network access to reach GhostCut on this Mac.") {
+                    HStack {
+                        PillButton(title: "Cancel", prominent: false) { connections.disconnect(app) }
+                        PillButton(title: "Show File", prominent: false) { connections.showGeminiConfig() }
+                        PillButton(title: "Open Gemini", prominent: true) {
+                            if let url = app.desktopURL { NSWorkspace.shared.open(url) }
+                        }
+                    }
+                }
+            case .connected where server.enabled:
+                composer
+            case .connected, .ready, .failed:
+                Centered(logo: logo, title: "Connect \(app.title)",
+                         text: app == .gemini ? "Create a local MCP file to import in Gemini. You’ll review each request in Gemini before sending it."
+                           : "Let \(app.title) edit the open timeline through GhostCut’s local MCP tools. Sign in through \(app.title).") {
+                    PillButton(title: "Connect \(app.title)", prominent: true) {
+                        if !server.enabled { server.enabled = true }
+                        if state != .connected { connections.connect(app) }
+                    }
+                }
+                if case .failed(let message) = state {
+                    Text(message).font(.caption).foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
+
+    private var prefill: Bool {
+        app == .antigravity && AgentConnect.appURL(AgentConnect.antigravityIDs[0]) != nil
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("What should \(app.cursorName) do?").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                IdeasMenu(sections: [("Improve", PromptForm.improve), ("Create", PromptForm.make), ("Sound", PromptForm.sound)]) {
+                    ai.prompt = $0
+                }
+                HistoryMenu(model: model) { ai.prompt = $0 }
+            }
+            PromptBox(model: model, text: $ai.prompt, placeholder: "Describe an edit. Type @ to point to clips or the playhead.", submit: handoff)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Button("Manage connection") { close(); model.showAgents = true }
+                        .buttonStyle(.plain).font(.system(size: 11, weight: .medium))
+                    Text(prefill ? "Review and send in Antigravity." : "Paste and send in \(app.title).")
+                        .font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 2)
+                PillButton(title: prefill ? "Open Antigravity" : app.desktopURL == nil ? "Copy Request" : "Copy & Open",
+                           prominent: true, action: handoff)
+                    .disabled(ai.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let problem { Text(problem).font(.caption).foregroundStyle(Theme.accent) }
+        }
+        .foregroundStyle(Theme.text)
+    }
+
+    private func handoff() {
+        let text = ai.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, state == .connected, server.enabled else { return }
+        guard server.listeningPort == MCPServer.port else {
+            problem = server.problem ?? "Wait for GhostCut’s MCP server to start, then try again."
+            return
+        }
+        let serverName = connections.externalSetup(app).server
+        let context = MagicAgent.pointing(.now(model), request: text, project: model.project)
+        let message = MagicHandoff.request(text, server: serverName, project: model.title, context: context)
+        if prefill {
+            guard let link = MagicHandoff.antigravityURL(message), let url = app.desktopURL else {
+                problem = "Couldn’t prepare the request. Try a shorter prompt."
+                return
+            }
+            NSWorkspace.shared.open([link], withApplicationAt: url, configuration: .init()) { _, error in
+                if let error { Task { @MainActor in problem = error.localizedDescription } }
+            }
+        } else {
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.setString(message, forType: .string) else {
+                problem = "Couldn’t copy the request. Try again."
+                return
+            }
+            if let url = app.desktopURL, !NSWorkspace.shared.open(url) {
+                problem = "Request copied. Open \(app.title) to paste it."
+                return
+            }
+        }
+        model.addMagicPrompt(text, tab: ai.tab)
+        close()
     }
 }
 
@@ -266,8 +408,8 @@ struct AppLogo: View {
 }
 
 /// A centred step: logo, title, a line or two, and its buttons.
-private struct Centered<Buttons: View>: View {
-    let logo: AppLogo
+private struct Centered<Logo: View, Buttons: View>: View {
+    let logo: Logo
     let title: String
     let text: String
     @ViewBuilder let buttons: () -> Buttons
@@ -304,7 +446,7 @@ private struct PromptForm: View {
     let manage: () -> Void
     let go: () -> Void
 
-    private static let make: [Idea] = [
+    fileprivate static let make: [Idea] = [
         ("Story", "book",
          "Make the best story you can from this footage: a clear beginning, middle and end, the strongest moments where they land hardest, and shots left to breathe where it matters."),
         ("Highlight reel", "sparkles",
@@ -317,7 +459,7 @@ private struct PromptForm: View {
          "Make a fast, punchy 15 to 30 second vertical video for Reels and TikTok: 1080 by 1920, a hook in the first second, quick cuts on the beat."),
     ]
 
-    private static let improve: [Idea] = [
+    fileprivate static let improve: [Idea] = [
         ("Tighten it", "scissors",
          "Make this shorter so people keep watching: open on the strongest moment, cut the slow starts and ends of shots, and drop weak or repeated shots."),
         ("Cut to the beat", "metronome",
@@ -328,7 +470,7 @@ private struct PromptForm: View {
          "Give it one consistent look: the same warm film grade on every shot, matched in brightness so it feels like one film."),
     ]
 
-    private static let sound: [Idea] = [
+    fileprivate static let sound: [Idea] = [
         ("Find music", "magnifyingglass",
          "Find music that suits this video and add it to the timeline. Make sure the music is royalty free and does not require attribution."),
         ("Music and levels", "music.note",

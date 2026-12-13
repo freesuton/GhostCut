@@ -145,7 +145,6 @@ enum MCPTools {
 
     static func call(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?,
                      draft: MCPDraft? = nil) async throws -> [[String: Any]] {
-        let who = client?.name ?? "Agent"
         draft?.called(name)
         /// The project as it is now: the Magic draft's while there is one.
         func now() -> Project { draft?.project ?? model.project }
@@ -303,7 +302,7 @@ enum MCPTools {
                 clips[i].duration = p.snapFrame(length)
             }
             guard !clips.isEmpty else { throw MCPToolError("Couldn't make a clip from \(asset.name).") }
-            try await perform([.place(clips, asset: asset.id)], model, who, draft)
+            try await perform([.place(clips, asset: asset.id)], model, client, draft)
             return json(["added": clips.map { ["id": $0.id.uuidString, "track": trackName($0.trackID, now()), "start": round3($0.start), "end": round3($0.end)] }])
 
         case "add_title":
@@ -332,7 +331,7 @@ enum MCPTools {
             var clip = Clip(trackID: track, kind: .text, start: p.snapFrame(start), duration: p.snapFrame(length))
             clip.text.string = ""
             edits += [.place([clip], asset: nil), .type(clip.id, words)]
-            try await perform(edits, model, who, draft)
+            try await perform(edits, model, client, draft)
             return json(["added": ["id": clip.id.uuidString, "track": trackName(track, now()), "start": round3(clip.start), "end": round3(clip.end)]])
 
         case "move_clip":
@@ -343,7 +342,7 @@ enum MCPTools {
                 tracks[c.id] = try trackArg(name, p, kind: c.kind.trackKind)
             }
             let ids = Array(p.unlocked(p.linked([c.id])))
-            try await perform([.move(ids, from: c.start, to: p.snapFrame(start), tracks: tracks)], model, who, draft)
+            try await perform([.move(ids, from: c.start, to: p.snapFrame(start), tracks: tracks)], model, client, draft)
             return json(clipsJSON(ids, now()))
 
         case "trim_clip":
@@ -365,7 +364,7 @@ enum MCPTools {
             if newStart != c.start { edits.append(.trimHead(ids, from: c.start, to: newStart)) }
             if newEnd != c.end { edits.append(.trimTail(ids, from: c.end, to: newEnd)) }
             guard !edits.isEmpty else { return json(clipsJSON(ids, p)) }
-            try await perform(edits, model, who, draft)
+            try await perform(edits, model, client, draft)
             return json(clipsJSON(ids, now()))
 
         case "set_speed":
@@ -374,7 +373,7 @@ enum MCPTools {
             let speed = try numArg(args, "speed").clamped(to: 0.05...100)
             let ids = p.unlocked(p.linked([c.id]))
             let label = speed >= 1 ? String(format: "Speed ×%g", speed) : String(format: "Slow ×%g", speed)
-            try await perform([.change(c.id, label) { proj in proj.setSpeed(ids: ids, speed: speed) }], model, who, draft)
+            try await perform([.change(c.id, label) { proj in proj.setSpeed(ids: ids, speed: speed) }], model, client, draft)
             return json(clipsJSON(Array(ids), now()))
 
         case "set_captions":
@@ -384,7 +383,7 @@ enum MCPTools {
                 let targets = p.captionTargets(given)
                 try await perform([.change(targets.first, given.isEmpty ? "No captions" : "Remove captions") { proj in
                     if given.isEmpty { proj.removeCaptionTrack() } else { proj.removeCaptions(targets) }
-                }], model, who, draft)
+                }], model, client, draft)
                 return json(["captions": captionsJSON(draft?.project ?? model.project, model)])
             }
             guard Transcripts.available else { throw MCPToolError("Captions need speech recognition, which needs macOS 26 on this Mac.") }
@@ -420,7 +419,7 @@ enum MCPTools {
                 if proj.captions != nil { restyle(&proj.captions!.style) }
                 if let hidden { proj.captions?.hidden = hidden }
                 for (b, text) in fixes { proj.setCaptionText(b, to: text) }
-            }], model, who, draft)
+            }], model, client, draft)
             return json(["captions": captionsJSON(draft?.project ?? model.project, model)])
 
         case "set_speed_ramp":
@@ -429,7 +428,7 @@ enum MCPTools {
             let ids = p.unlocked(p.linked([c.id]))
             func number(_ k: String) -> Double? { (args[k] as? Double) ?? (args[k] as? Int).map(Double.init) }
             if args["remove"] as? Bool == true {
-                try await perform([.change(c.id, "No ramp") { proj in proj.retime(ids: ids) { $0.ramp = nil } }], model, who, draft)
+                try await perform([.change(c.id, "No ramp") { proj in proj.retime(ids: ids) { $0.ramp = nil } }], model, client, draft)
                 return json(clipsJSON(Array(ids), now()))
             }
             guard let speed = number("speed")?.clamped(to: 0.05...100) else { throw MCPToolError("speed is needed (or remove: true).") }
@@ -447,7 +446,7 @@ enum MCPTools {
             let label = speed < around ? "Slow-mo ramp" : "Speed ramp"
             try await perform([.change(c.id, label) { proj in
                 proj.setRamp(ids: ids, speed: speed, points: points, start: around, end: around)
-            }], model, who, draft)
+            }], model, client, draft)
             return json(clipsJSON(Array(ids), now()))
 
         case "split_clip":
@@ -457,7 +456,7 @@ enum MCPTools {
             let ids = Array(p.unlocked(p.linked([c.id])))
             var pieces: [UUID: UUID] = [:]
             for id in ids { pieces[id] = UUID() }
-            try await perform([.blade(ids, at: at, pieces: pieces, link: UUID())], model, who, draft)
+            try await perform([.blade(ids, at: at, pieces: pieces, link: UUID())], model, client, draft)
             return json(["left": clipsJSON(ids, now()), "right": clipsJSON(ids.compactMap { pieces[$0] }, now())])
 
         case "delete_clips":
@@ -468,7 +467,7 @@ enum MCPTools {
             }
             let all = Array(p.unlocked(p.linked(Set(ids))))
             guard !all.isEmpty else { throw MCPToolError("Nothing to delete (locked tracks?).") }
-            try await perform([.remove(all, ripple: args["ripple"] as? Bool ?? false)], model, who, draft)
+            try await perform([.remove(all, ripple: args["ripple"] as? Bool ?? false)], model, client, draft)
             return text("Deleted \(all.count) clip\(all.count == 1 ? "" : "s").")
 
         case "set_grade":
@@ -522,7 +521,7 @@ enum MCPTools {
                 }
             }
             guard !edits.isEmpty else { throw MCPToolError("Nothing to change: give clip_ids and at least one setting.") }
-            try await perform(edits, model, who, draft)
+            try await perform(edits, model, client, draft)
             return json(clipsJSON(raw.compactMap(UUID.init(uuidString:)), now()))
 
         case "set_audio":
@@ -532,21 +531,21 @@ enum MCPTools {
             if let f = args["fade_in"] as? Double { edits.append(.fadeIn(c.id, to: max(0, min(f, c.duration)))) }
             if let f = args["fade_out"] as? Double { edits.append(.fadeOut(c.id, to: max(0, min(f, c.duration)))) }
             guard !edits.isEmpty else { throw MCPToolError("Give gain_db, fade_in or fade_out.") }
-            try await perform(edits, model, who, draft)
+            try await perform(edits, model, client, draft)
             return json(clipsJSON([c.id], now()))
 
         case "set_transition":
             let c = try clipArg(args, p)
             let kindName = args["kind"] as? String ?? "dissolve"
             if kindName == "none" {
-                try await perform([.change(c.id, "No transition") { proj in if let i = proj.index(of: c.id) { proj.clips[i].transitionIn = nil } }], model, who, draft)
+                try await perform([.change(c.id, "No transition") { proj in if let i = proj.index(of: c.id) { proj.clips[i].transitionIn = nil } }], model, client, draft)
             } else {
                 guard let kind = TransitionKind(rawValue: kindName) else { throw MCPToolError("kind is dissolve, dipToBlack, wipe or none.") }
                 guard p.clips.contains(where: { $0.trackID == c.trackID && $0.id != c.id && abs($0.end - c.start) < 1e-3 }) else {
                     throw MCPToolError("Nothing ends where this clip starts on its track, so there's nothing to transition from.")
                 }
                 let t = Transition(kind: kind, duration: max(0.04, (args["duration"] as? Double) ?? 0.5))
-                try await perform([.transition(c.id, t)], model, who, draft)
+                try await perform([.transition(c.id, t)], model, client, draft)
             }
             return json(clipsJSON([c.id], now()))
 
@@ -632,7 +631,7 @@ enum MCPTools {
             return text("Saved.")
 
         default:
-            if let out = try await callMore(name, args, model: model, who: who, draft: draft) { return out }
+            if let out = try await callMore(name, args, model: model, client: client, draft: draft) { return out }
             throw MCPToolError("No tool called \(name).")
         }
     }
@@ -641,14 +640,15 @@ enum MCPTools {
 
     /// Plays edits with the agent's cursor and waits until they're done; during a Magic edit, just
     /// makes them in the draft.
-    private static func perform(_ edits: [MagicEdit], _ model: EditorModel, _ who: String, _ draft: MCPDraft?) async throws {
+    private static func perform(_ edits: [MagicEdit], _ model: EditorModel, _ client: MCPServer.Client?, _ draft: MCPDraft?) async throws {
         if let draft { return draft.apply(edits) }
         reveal(edits, model)
-        let color = Self.color(for: who)
-        let start = AgentPresence.shared.take(who)
+        let name = client?.name ?? "Agent"
+        let identity = client?.id ?? name
+        let color = Self.color(for: name)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             Task { @MainActor in
-                await MagicShow.perform(model: model, edits: edits, as: MagicShow.Performer(name: who, color: color, start: start) { _ in
+                await MagicShow.perform(model: model, edits: edits, as: MagicShow.Performer(id: identity, name: name, color: color) { _ in
                     cont.resume()
                 })
             }
@@ -683,6 +683,9 @@ enum MCPTools {
         switch name {
         case "Claude": return NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
         case "Codex", "ChatGPT": return NSColor(srgbRed: 0.06, green: 0.64, blue: 0.50, alpha: 1)
+        case "Antigravity": return NSColor(srgbRed: 0.27, green: 0.79, blue: 0.70, alpha: 1)
+        case "Gemini": return NSColor(srgbRed: 0.61, green: 0.49, blue: 0.92, alpha: 1)
+        case "DeepSeek": return NSColor(srgbRed: 0.29, green: 0.55, blue: 0.96, alpha: 1)
         default:
             var h: UInt64 = 1469598103934665603
             for b in name.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
@@ -1103,7 +1106,7 @@ extension MCPTools {
     private static func double(_ v: Any?) -> Double? { (v as? Double) ?? (v as? Int).map(Double.init) }
 
     /// The tools above; nil for a name that isn't one of them.
-    static func callMore(_ name: String, _ args: [String: Any], model: EditorModel, who: String, draft: MCPDraft?) async throws -> [[String: Any]]? {
+    static func callMore(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?, draft: MCPDraft?) async throws -> [[String: Any]]? {
         func now() -> Project { draft?.project ?? model.project }
         func text(_ s: String) -> [[String: Any]] { [["type": "text", "text": s]] }
         func json(_ v: Any) -> [[String: Any]] {
@@ -1248,11 +1251,11 @@ extension MCPTools {
                     if let time { q.markers![i].time = time }
                     if let label { q.markers![i].name = label }
                     if let tint { q.markers![i].tint = tint }
-                }], model, who, draft)
+                }], model, client, draft)
             } else {
                 guard let time else { throw MCPToolError("time is needed for a new marker.") }
                 let m = Marker(id: id, time: time, name: label ?? "Marker \((p.markers?.count ?? 0) + 1)", tint: tint ?? .yellow)
-                try await perform([.change(nil, "Marker") { q in q.markers = (q.markers ?? []) + [m] }], model, who, draft)
+                try await perform([.change(nil, "Marker") { q in q.markers = (q.markers ?? []) + [m] }], model, client, draft)
             }
             guard let m = now().markerList.first(where: { $0.id == id }) else { throw MCPToolError("The marker didn't stick.") }
             return json(["id": m.id.uuidString, "time": round3(m.time), "name": m.name, "color": m.tint.rawValue])
@@ -1264,12 +1267,12 @@ extension MCPTools {
             try await perform([.change(nil, "Markers") { q in
                 q.markers?.removeAll { ids.contains($0.id) }
                 if q.markers?.isEmpty == true { q.markers = nil }
-            }], model, who, draft)
+            }], model, client, draft)
             return text("\(now().markerList.count) marker\(now().markerList.count == 1 ? "" : "s") left.")
 
         case "set_in_out":
             if args["clear"] as? Bool == true {
-                try await perform([.change(nil, "Clear in/out") { q in q.inPoint = nil; q.outPoint = nil }], model, who, draft)
+                try await perform([.change(nil, "Clear in/out") { q in q.inPoint = nil; q.outPoint = nil }], model, client, draft)
                 return text("No in/out range.")
             }
             let i = double(args["in"]).map { p.snapFrame(max(0, $0)) }
@@ -1279,7 +1282,7 @@ extension MCPTools {
             try await perform([.change(nil, "In/out") { q in
                 if let i { q.inPoint = i; if let out = q.outPoint, out <= i { q.outPoint = nil } }
                 if let o { q.outPoint = o; if let inn = q.inPoint, inn >= o { q.inPoint = nil } }
-            }], model, who, draft)
+            }], model, client, draft)
             let r = now().playRange
             return json(["in": r.map { round3($0.start) } ?? NSNull(), "out": r.map { round3($0.end) } ?? NSNull()])
 
@@ -1330,7 +1333,7 @@ extension MCPTools {
             }
             if c.kind == .audio {
                 guard !enhanceEdits.isEmpty else { throw MCPToolError("Sound takes voice_isolation and equalizer; the other effects are for pictures.") }
-                try await perform(enhanceEdits, model, who, draft)
+                try await perform(enhanceEdits, model, client, draft)
                 return json(clipsJSON([c.id], now()))
             }
             guard c.isTransformable else { throw MCPToolError(c.kind == .text ? "Titles have their own outline and shadow: set_title_style." : "Sound has no picture.") }
@@ -1388,7 +1391,7 @@ extension MCPTools {
                 q.clips[i].dropShadow = s
                 q.clips[i].hueSaturation = hs
                 q.clips[i].levels = lv
-            }] + enhanceEdits, model, who, draft)
+            }] + enhanceEdits, model, client, draft)
             return json(clipsJSON([c.id], now()))
 
         case "set_transform":
@@ -1500,7 +1503,7 @@ extension MCPTools {
             tf.yMove = try parseAxisMove(prefix: "y", focusKey: "from_focus_y", existing: tf.yMove)
             tf.clampOffsets()
             let set = tf
-            try await perform([.change(c.id, "Transform") { q in if let i = q.index(of: c.id) { q.clips[i].transform = set.isIdentity ? nil : set } }], model, who, draft)
+            try await perform([.change(c.id, "Transform") { q in if let i = q.index(of: c.id) { q.clips[i].transform = set.isIdentity ? nil : set } }], model, client, draft)
             return json(clipsJSON([c.id], now()))
 
         case "set_title_style":
@@ -1575,7 +1578,7 @@ extension MCPTools {
                 if let words { edits.append(.type(id, words)) }
                 edits.append(.change(id, "Title style") { restyle(&$0, id) })
             }
-            try await perform(edits, model, who, draft)
+            try await perform(edits, model, client, draft)
             return json(clipsJSON(ids, now()))
 
         case "freeze_frame":
@@ -1601,7 +1604,7 @@ extension MCPTools {
                 f.transform = c.transform
                 q.clips.append(f)
                 q.resolveOverlaps(keeping: shifting.union([f.id]))
-            }], model, who, draft)
+            }], model, client, draft)
             return json(clipsJSON([made], now()))
 
         case "reverse_clip":
@@ -1620,14 +1623,14 @@ extension MCPTools {
                     q.clips[i].ramp = m.ramp?.mirrored(length: length)
                     q.clips[i].reversed = backwards ? true : nil
                 }
-            }], model, who, draft)
+            }], model, client, draft)
             return json(clipsJSON(Array(group), now()))
 
         case "detach_audio":
             let c = try clipArg(args, p)
             guard c.linkID != nil else { throw MCPToolError("That clip isn't linked to anything.") }
             let group = p.linked([c.id])
-            try await perform([.change(c.id, "Detach") { q in q.unlink(ids: group) }], model, who, draft)
+            try await perform([.change(c.id, "Detach") { q in q.unlink(ids: group) }], model, client, draft)
             return json(clipsJSON(Array(group), now()))
 
         case "duplicate_clip":
@@ -1643,7 +1646,7 @@ extension MCPTools {
                 n.start = at + (original.start - t0)
                 return n
             }
-            try await perform([.place(copies, asset: c.assetID)], model, who, draft)
+            try await perform([.place(copies, asset: c.assetID)], model, client, draft)
             return json(clipsJSON(copies.map(\.id), now()))
 
         case "set_track":
@@ -1670,7 +1673,7 @@ extension MCPTools {
                 }
                 if let j = q.videoTracks.firstIndex(where: { $0.id == id }) { edit(&q.videoTracks[j]) }
                 if let j = q.audioTracks.firstIndex(where: { $0.id == id }) { edit(&q.audioTracks[j]) }
-            }], model, who, draft)
+            }], model, client, draft)
             let t = now().tracks(kind)[i - 1]
             return json(["track": n, "label": t.name ?? "", "hidden": t.hidden, "muted": t.muted, "solo": t.solo, "locked": t.locked, "gain_db": round3(t.gainDB)])
 
@@ -1691,14 +1694,14 @@ extension MCPTools {
             var solid = Clip(trackID: track, kind: .solid, start: start, duration: length)
             solid.color = color
             edits.append(.place([solid], asset: nil))
-            try await perform(edits, model, who, draft)
+            try await perform(edits, model, client, draft)
             return json(clipsJSON([solid.id], now()))
 
         case "set_solid_color":
             let c = try clipArg(args, p)
             guard c.kind == .solid else { throw MCPToolError("That clip isn't a solid.") }
             guard let color = try colorArg(args["color"]) else { throw MCPToolError("color is needed, like #000000.") }
-            try await perform([.change(c.id, "Color") { q in if let i = q.index(of: c.id) { q.clips[i].color = color } }], model, who, draft)
+            try await perform([.change(c.id, "Color") { q in if let i = q.index(of: c.id) { q.clips[i].color = color } }], model, client, draft)
             return json(clipsJSON([c.id], now()))
 
         default:

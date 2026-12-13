@@ -60,6 +60,11 @@ Mention a clip with `@` or point at the playhead with `@playhead`. Every Magic e
 
 ### Works with AI agents
 - Claude and ChatGPT can edit an open project directly over MCP, with their own cursor on the timeline. Connect them in Settings › Magic; no API keys needed.
+- In **Settings › Magic › AI apps**, choose **Connect** to use a local MCP client. Sign in and send editing requests in that client. GhostCut stores no model API key. The Magic popover also lets you connect Gemini, Antigravity and DeepSeek, write a request and review it in the client before sending. Antigravity desktop can prefill the request. For other clients, paste the copied request in a new chat. These clients edit the open timeline over MCP. Claude and ChatGPT still run Magic on a draft.
+  - **[Gemini for Mac](https://gemini.google/desktop/)** opens a setup flow. GhostCut reveals a file in Finder. In Gemini, choose **Custom Apps › Local MCP › Import JSON Config**, select `GhostCut.json` and allow network access so the bridge can reach the editor on localhost. Use Task mode or mention GhostCut. GhostCut confirms the connection on the first handshake. To remove the imported app completely, also remove it in Gemini.
+  - **[Antigravity](https://antigravity.google/docs/mcp/)** uses the shared app, IDE and CLI profile in `~/.gemini/config/mcp_config.json`.
+  - **[DeepSeek Harness](https://www.deepseek.com/en/download/)** uses a separate [MCP server row](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-manager/README.md) in the desktop profile at `~/.dsh/profiles/desktop/cordis.patch.yml`. Start Harness once before connecting.
+- Refresh the client's MCP tools or open a new session. Try “Use GhostCut to tell me the current project's duration.” The Dev build registers as `ghostcut-dev` and the release as `ghostcut`. Choose the intended server if both are connected.
 
 ## Requirements
 

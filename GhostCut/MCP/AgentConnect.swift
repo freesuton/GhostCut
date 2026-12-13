@@ -3,7 +3,7 @@ import Foundation
 
 /// The AI apps GhostCut can connect to with one click.
 enum AgentApp: String, CaseIterable, Identifiable {
-    case claude, chatgpt, claudeCode
+    case claude, chatgpt, claudeCode, gemini, antigravity, deepseek
     var id: String { rawValue }
 
     var title: String {
@@ -11,6 +11,9 @@ enum AgentApp: String, CaseIterable, Identifiable {
         case .claude: "Claude"
         case .chatgpt: "ChatGPT"
         case .claudeCode: "Claude Code"
+        case .gemini: "Gemini"
+        case .antigravity: "Antigravity"
+        case .deepseek: "DeepSeek Harness"
         }
     }
 
@@ -19,7 +22,21 @@ enum AgentApp: String, CaseIterable, Identifiable {
         switch self {
         case .claude, .claudeCode: "Claude"
         case .chatgpt: "Codex"
+        case .deepseek: "DeepSeek"
+        case .gemini, .antigravity: title
         }
+    }
+
+    @MainActor var desktopURL: URL? {
+        let ids: [String]
+        switch self {
+        case .claude, .claudeCode: ids = [AgentConnect.claudeBundleID]
+        case .chatgpt: ids = AgentConnect.chatgptBundleIDs
+        case .gemini: ids = [AgentConnect.geminiID]
+        case .antigravity: ids = AgentConnect.antigravityIDs
+        case .deepseek: ids = [AgentConnect.deepseekID]
+        }
+        return ids.lazy.compactMap(AgentConnect.appURL).first
     }
 
     var download: URL? {
@@ -27,11 +44,14 @@ enum AgentApp: String, CaseIterable, Identifiable {
         case .claude: URL(string: "https://claude.ai/download")
         case .chatgpt: URL(string: "https://chatgpt.com/download")
         case .claudeCode: nil
+        case .gemini: URL(string: "https://gemini.google/mac/")
+        case .antigravity: URL(string: "https://antigravity.google/download")
+        case .deepseek: URL(string: "https://www.deepseek.com/en/download/")
         }
     }
 }
 
-/// Adds GhostCut to the Claude app, ChatGPT's Codex and Claude Code, and takes it out again.
+/// Registers GhostCut with local MCP clients and removes its own entries.
 ///
 /// - Claude: GhostCut makes a Claude extension (an .mcpb file) and opens it in Claude, which asks the
 ///   person to install it.
@@ -39,7 +59,7 @@ enum AgentApp: String, CaseIterable, Identifiable {
 ///   used by Codex in the ChatGPT app.
 /// - Claude Code: runs `claude mcp add` for this user.
 ///
-/// Every route starts GhostCut's own connection program, `GhostCut --mcp` (see MCPBridge).
+/// Gemini imports a local server file. Antigravity and DeepSeek use profile entries.
 @MainActor
 final class AgentConnect: ObservableObject {
     static let shared = AgentConnect()
@@ -47,7 +67,7 @@ final class AgentConnect: ObservableObject {
     enum State: Equatable {
         case missing        // the app isn't on this Mac
         case ready          // can connect
-        case waiting        // Claude's install box is open
+        case waiting        // awaiting installation or a client handshake
         case connected
         case working
         case failed(String)
@@ -64,6 +84,10 @@ final class AgentConnect: ObservableObject {
     static let chatgptBundleIDs = ["com.openai.codex", "com.openai.chat"]
     static let ghostCutBundleID = Bundle.main.bundleIdentifier ?? "com.freesuton.GhostCut"
 
+    static let geminiID = "com.google.GeminiMacOS"
+    static let antigravityIDs = ["com.google.antigravity", "com.google.antigravity-ide"]
+    static let deepseekID = "com.deepseek.dsh"
+    private static let external: [AgentApp] = [.gemini, .antigravity, .deepseek]
     private var watch: Timer?
 
     // MARK: Status
@@ -90,6 +114,22 @@ final class AgentConnect: ObservableObject {
         case .claudeCode:
             if claudeCodeConnected { return .connected }
             return claudeCLI == nil ? .missing : .ready
+        case .gemini, .antigravity, .deepseek:
+            let setup = externalSetup(app)
+            if setup.configured {
+                if app == .gemini && !UserDefaults.standard.bool(forKey: "geminiImportConfirmed") { return .waiting }
+                return .connected
+            }
+            let installed: Bool
+            switch app {
+            case .gemini: installed = Self.appURL(Self.geminiID) != nil
+            case .antigravity: installed = Self.antigravityIDs.contains { Self.appURL($0) != nil } || hasCLI("agy")
+                || FileManager.default.fileExists(atPath: setup.file.path)
+            case .deepseek: installed = Self.appURL(Self.deepseekID) != nil
+                || FileManager.default.fileExists(atPath: setup.file.deletingLastPathComponent().path)
+            default: installed = false
+            }
+            return installed ? .ready : .missing
         }
     }
 
@@ -117,6 +157,8 @@ final class AgentConnect: ObservableObject {
                     if !claudeExtensionInstalled { try connectClaude() }
                 case .chatgpt: try connectCodex()
                 case .claudeCode: try await runClaudeCLI(["mcp", "add", "--scope", "user", "--transport", "http", "ghostcut", MCPServer.endpoint])
+                case .gemini, .antigravity, .deepseek:
+                    try setExternal(app, connected: true)
                 }
                 if app == .claude, openInClaude, !claudeExtensionInstalled {
                     states[app] = .waiting
@@ -140,6 +182,8 @@ final class AgentConnect: ObservableObject {
                     claudeAppOff = true
                 case .chatgpt: try disconnectCodex()
                 case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", "ghostcut"])
+                case .gemini, .antigravity, .deepseek:
+                    try setExternal(app, connected: false)
                 }
                 states[app] = status(of: app)
             } catch {
@@ -227,6 +271,9 @@ final class AgentConnect: ObservableObject {
         Self.followed = true
         let fm = FileManager.default
         var launchers = [(supportFolder.appendingPathComponent("ghostcut-mcp"), "codex")]
+        for app in Self.external {
+            launchers.append((externalSetup(app).launcher, app.rawValue))
+        }
         let extensions = claudeSupport.appendingPathComponent("Claude Extensions", isDirectory: true)
         for item in (try? fm.contentsOfDirectory(at: extensions, includingPropertiesForKeys: nil)) ?? [] {
             if let data = try? Data(contentsOf: item.appendingPathComponent("manifest.json")),
@@ -242,6 +289,57 @@ final class AgentConnect: ObservableObject {
             try? want.write(to: url, atomically: true, encoding: .utf8)
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
+    }
+
+    // MARK: Additional local stdio clients
+
+    private func hasCLI(_ name: String) -> Bool {
+        let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":")
+        return (paths + [home.path + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"])
+            .contains { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0 + "/" + name) }
+    }
+
+    func externalSetup(_ app: AgentApp) -> ExternalMCPSetup {
+        let file: URL
+        switch app {
+        case .gemini: file = supportFolder.appendingPathComponent("Gemini/GhostCut.json")
+        case .antigravity: file = home.appendingPathComponent(".gemini/config/mcp_config.json")
+        case .deepseek: file = home.appendingPathComponent(".dsh/profiles/desktop/cordis.patch.yml")
+        default: preconditionFailure("Not a stdio profile")
+        }
+        let name = Self.ghostCutBundleID.hasSuffix(".Dev") ? "ghostcut-dev" : "ghostcut"
+        let launcher = supportFolder.appendingPathComponent(app.rawValue + "/ghostcut-mcp")
+        return ExternalMCPSetup(file: file, server: name, launcher: launcher, harness: app == .deepseek)
+    }
+
+    private func setExternal(_ app: AgentApp, connected: Bool) throws {
+        let setup = externalSetup(app)
+        if connected {
+            _ = try writeLauncher(in: setup.launcher.deletingLastPathComponent(), from: app.rawValue)
+        }
+        try setup.update(connect: connected)
+        UserDefaults.standard.set(!connected, forKey: app.rawValue + "Disconnected")
+        if app == .gemini {
+            UserDefaults.standard.removeObject(forKey: "geminiImportConfirmed")
+            if connected { showGeminiConfig() }
+        }
+    }
+
+    func showGeminiConfig() {
+        NSWorkspace.shared.activateFileViewerSelecting([externalSetup(.gemini).file])
+    }
+
+    /// A client may keep its stdio process alive after its profile entry is removed.
+    func disconnectedClient(from source: String?) -> AgentApp? {
+        guard let source, let app = AgentApp(rawValue: source), Self.external.contains(app),
+              UserDefaults.standard.bool(forKey: app.rawValue + "Disconnected") else { return nil }
+        return app
+    }
+
+    func confirmGeminiImport() {
+        guard externalSetup(.gemini).configured else { return }
+        UserDefaults.standard.set(true, forKey: "geminiImportConfirmed")
+        states[.gemini] = .connected
     }
 
     // MARK: Claude (an extension)
