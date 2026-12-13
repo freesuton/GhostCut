@@ -9,6 +9,10 @@
 /* Begin PBXBuildFile section */
 		CA0000000000000000000102 /* ffmpeg in Copy ffmpeg */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000101 /* ffmpeg */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		CA0000000000000000000203 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = CA0000000000000000000202 /* Sparkle */; };
+		CA0000000000000000000310 /* gc-separate */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000300 /* gc-separate */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		CA0000000000000000000311 /* libonnxruntime.1.dylib */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000301 /* libonnxruntime.1.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		CA0000000000000000000312 /* BandIt-v2.onnx */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000302 /* BandIt-v2.onnx */; };
+		CA0000000000000000000313 /* AudioSeparation */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000303 /* AudioSeparation */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -18,9 +22,21 @@
 			dstPath = "";
 			dstSubfolderSpec = 6;
 			files = (
+				CA0000000000000000000310 /* gc-separate */,
 				CA0000000000000000000102 /* ffmpeg in Copy ffmpeg */,
 			);
 			name = "Copy ffmpeg";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CA0000000000000000000320 /* Embed ONNX Runtime */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				CA0000000000000000000311 /* libonnxruntime.1.dylib */,
+			);
+			name = "Embed ONNX Runtime";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -28,6 +44,10 @@
 /* Begin PBXFileReference section */
 		CA0000000000000000000101 /* ffmpeg */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = Vendor/ffmpeg/ffmpeg; sourceTree = SOURCE_ROOT; };
 		CA0000000000000000000001 /* GhostCut.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "GhostCut.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		CA0000000000000000000300 /* gc-separate */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = "build/separation/bin/gc-separate"; sourceTree = SOURCE_ROOT; };
+		CA0000000000000000000301 /* libonnxruntime.1.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = "build/separation/Frameworks/libonnxruntime.1.dylib"; sourceTree = SOURCE_ROOT; };
+		CA0000000000000000000302 /* BandIt-v2.onnx */ = {isa = PBXFileReference; lastKnownFileType = "file"; path = "build/separation/BandIt-v2.onnx"; sourceTree = SOURCE_ROOT; };
+		CA0000000000000000000303 /* AudioSeparation */ = {isa = PBXFileReference; lastKnownFileType = "folder"; path = "build/separation/AudioSeparation"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -55,6 +75,10 @@
 			children = (
 				CA0000000000000000000002 /* GhostCut */,
 				CA0000000000000000000101 /* ffmpeg */,
+				CA0000000000000000000300 /* gc-separate */,
+				CA0000000000000000000301 /* libonnxruntime.1.dylib */,
+				CA0000000000000000000302 /* BandIt-v2.onnx */,
+				CA0000000000000000000303 /* AudioSeparation */,
 				CA0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -77,6 +101,7 @@
 				CA0000000000000000000007 /* Sources */,
 				CA0000000000000000000003 /* Frameworks */,
 				CA0000000000000000000008 /* Resources */,
+				CA0000000000000000000320 /* Embed ONNX Runtime */,
 				CA0000000000000000000103 /* Copy ffmpeg */,
 			);
 			buildRules = (
@@ -136,6 +161,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CA0000000000000000000312 /* BandIt-v2.onnx */,
+				CA0000000000000000000313 /* AudioSeparation */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

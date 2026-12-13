@@ -1,0 +1,18 @@
+GhostCut Audio Separation
+
+BandIt v2 multilingual weights (checkpoint-multi.ckpt)
+Karn Watcharasupat, Chih-Wei Wu and Iroro Orife
+Remastering Divide and Remaster: A Cinematic Audio Source Separation Dataset with Multilingual Support
+https://doi.org/10.5281/zenodo.12701995
+https://arxiv.org/abs/2407.07275
+
+GhostCut converted the checkpoint to FP32 ONNX, removed training state,
+represented complex numbers as paired floats, moved STFT to the host,
+and combined music and effects into a background output. Both the original
+and the adapted model are provided under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The model exporter adapts BandIt v2 by Karn Watcharasupat and contributors
+(https://github.com/kwatcharasupat/bandit-v2, Apache 2.0).
+ONNX Runtime 1.32.0 by Microsoft is included with its license and notices.
+The WAV reader/writer uses dr_wav by David Reid (MIT No Attribution).

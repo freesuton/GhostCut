@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.21)
+project(GhostCutSeparate LANGUAGES CXX)
+add_executable(gc-separate separate.cpp)
+target_compile_features(gc-separate PRIVATE cxx_std_17)
+target_include_directories(gc-separate PRIVATE "${ORT}/include" "${DR_WAV}")
+find_library(runtime NAMES onnxruntime PATHS "${ORT}/lib" NO_DEFAULT_PATH REQUIRED)
+target_link_libraries(gc-separate PRIVATE "${runtime}")
+if(APPLE)
+    set_target_properties(gc-separate PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@executable_path/../Frameworks")
+elseif(WIN32)
+    add_custom_command(TARGET gc-separate POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ORT}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:gc-separate>")
+endif()

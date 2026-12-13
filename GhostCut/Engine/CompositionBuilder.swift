@@ -282,14 +282,23 @@ enum CompositionBuilder {
                           let id = clip.assetID, let rt = media.runtimes[id], var src = rt.audioTrack else { continue }
                     var clip = clip
                     var sourceRange = rt.audioRange
+                    let separated = media.separation.sound(clip)
+                    if let separated {
+                        src = separated.track
+                        sourceRange = separated.range
+                        hasher.combine(clip.voiceIsolation)
+                    }
                     if clip.playsBackwards {
                         // The reversed sound runs from the end of the file's sound; line it up with the
                         // file's length, which a reversed clip's source time is measured from.
-                        guard let r = media.reversedAudio(id), let length = project.asset(id)?.duration else { hasher.combine(-1); continue }
-                        clip.sourceStart += r.range.duration.seconds - length
-                        clip.ramp = clip.ramp?.shifted(by: r.range.duration.seconds - length)
-                        src = r.track
-                        sourceRange = r.range
+                        if separated == nil {
+                            guard let r = media.reversedAudio(id) else { hasher.combine(-1); continue }
+                            src = r.track
+                            sourceRange = r.range
+                        }
+                        guard let length = project.asset(id)?.duration else { continue }
+                        clip.sourceStart += sourceRange.duration.seconds - length
+                        clip.ramp = clip.ramp?.shifted(by: sourceRange.duration.seconds - length)
                         hasher.combine(-2)
                     }
                     // Under a transition the sound plays on past its edges, as its picture does.
@@ -303,7 +312,7 @@ enum CompositionBuilder {
                     // Voice Isolation: the file's two made-ahead sounds (the voice, everything else), each at its share,
                     // in place of the file's own sound. Until they're made it plays as it was (a rebuild follows).
                     var sources: [(track: AVAssetTrack, range: CMTimeRange, share: Double)] = [(src, sourceRange, 1)]
-                    if let e = clip.voiceIsolation, e.on, !clip.playsBackwards {
+                    if let e = clip.voiceIsolation, e.on, e.mode == nil, !clip.playsBackwards {
                         if let stems = media.enhancedAudio(id) {
                             let mix = e.mix
                             sources = zip(stems, [mix.voice, mix.rest]).filter { $0.1 > 0.001 }.map { ($0.0.track, $0.0.range, $0.1) }

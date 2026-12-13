@@ -9,6 +9,15 @@ import VideoToolbox
 enum SelfTest {
     nonisolated static func runIfRequested() {
         let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--separation-check"), args.count > i + 2 {
+            let file = URL(fileURLWithPath: args[i+1])
+            let folder = URL(fileURLWithPath: args[i+2])
+            Task { @MainActor in
+                let ok = await separationCheck(file, folder)
+                exit(ok ? 0 : 1)
+            }
+            while true { RunLoop.main.run(until: Date(timeIntervalSinceNow: 1)) }
+        }
         // `--bench <dir>`: how fast the preview pipeline makes frames from the 4K clips in a folder.
         if let i = args.firstIndex(of: "--bench"), args.count > i + 1 {
             let dir = URL(fileURLWithPath: args[i + 1])
@@ -396,6 +405,67 @@ enum SelfTest {
         }
         log("EXPORT FAIL \(url.lastPathComponent): \(exporter.state)")
         return false
+    }
+
+    static func separationCheck(_ input: URL, _ folder: URL) async -> Bool {
+        let model = EditorModel(slot: UUID().uuidString, background: true)
+        let media = model.media
+        guard let a = await media.importFile(input) else { return false }
+        var p = Project()
+        p.assets = [a]
+        p.clips = [Clip(trackID: p.audioTracks[0].id, kind: .audio, assetID: a.id, start: 0, duration: a.duration)]
+        var settings = ExportSettings()
+        settings.format = .wav
+        let old = Data(#"{"on":true,"amount":60}"#.utf8)
+        guard let legacy = try? JSONDecoder().decode(VoiceIsolation.self, from: old),
+              legacy.mode == nil, legacy.mix.rest == 0.4 else { return false }
+        for name in ["before", "voice", "background", "restored", "reverse"] {
+            let mode = VoiceIsolation.Mode(rawValue: name == "reverse" ? "background" : name)
+            p.clips[0].voiceIsolation = mode.map { VoiceIsolation(mode: $0) }
+            if name == "reverse" { p.clips[0].reversed = true }
+            guard let data = try? JSONEncoder().encode(p),
+                  let roundTrip = try? JSONDecoder().decode(Project.self, from: data),
+                  roundTrip.clips[0].voiceIsolation?.mode == mode,
+                  await export(roundTrip, media, settings, to: folder.appendingPathComponent(name + ".wav")) else { return false }
+        }
+        p.clips[0].reversed = nil
+        p.clips[0].voiceIsolation = nil
+        if a.kind == .video {
+            await BaseVideo.load()
+            let link = UUID()
+            p.width = 640
+            p.height = 360
+            p.clips[0].linkID = link
+            var picture = Clip(trackID: p.videoTracks[0].id, kind: .video, assetID: a.id, start: 0, duration: a.duration)
+            picture.linkID = link
+            p.clips.append(picture)
+        }
+        model.load(p, url: nil)
+        let target = p.clips.last!.id.uuidString
+        func choose(_ mode: String) async throws {
+            _ = try await MCPTools.call("set_effects", ["clip_id": target, "voice_isolation": ["mode": mode]],
+                                        model: model, client: nil)
+        }
+        do {
+            try await choose("voice")
+            guard model.project.clips[0].voiceIsolation?.mode == .voice else { return false }
+            model.undo()
+            guard model.project.clips[0].voiceIsolation == nil else { return false }
+            model.redo()
+            guard model.project.clips[0].voiceIsolation?.mode == .voice else { return false }
+            try await choose("background")
+            guard model.project.clips[0].voiceIsolation?.mode == .background else { return false }
+            if a.kind == .video {
+                guard await export(model.project, media, ExportSettings(), to: folder.appendingPathComponent("background.mp4")) else { return false }
+            }
+            try await choose("original")
+            guard model.project.clips[0].voiceIsolation == nil else { return false }
+            log("SEPARATION MCP + undo/redo + restore OK")
+            return true
+        } catch {
+            log("SEPARATION FAIL \(error)")
+            return false
+        }
     }
 
     static func run(mediaDir: URL, outDir: URL) async {

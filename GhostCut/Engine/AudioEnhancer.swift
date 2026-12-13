@@ -126,7 +126,7 @@ enum AudioEnhancer {
 
     // MARK: Steps
 
-    private static func decode(asset: AVAsset, track: AVAssetTrack, to url: URL) throws {
+    static func decode(asset: AVAsset, track: AVAssetTrack, to url: URL) throws {
         guard let reader = try? AVAssetReader(asset: asset) else { throw Failure(message: "Couldn't read the sound.") }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
@@ -135,7 +135,9 @@ enum AudioEnhancer {
         output.alwaysCopiesSampleData = false
         reader.add(output)
         guard reader.startReading() else { throw Failure(message: "Couldn't read the sound.") }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        var settings = format.settings
+        if url.pathExtension == "wav" { settings[AVLinearPCMIsNonInterleaved] = false }
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         var written: AVAudioFramePosition = 0
         while let sample = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }

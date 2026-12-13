@@ -404,6 +404,9 @@ struct LevelsAdjust: Codable, Hashable {
 /// Voice Isolation, as Final Cut's: the voice kept (with a fixed, gentle polish) and everything else turned down by
 /// `amount` (0-100): 0 leaves all of it, 100 takes it all out.
 struct VoiceIsolation: Codable, Hashable {
+    enum Mode: String, Codable { case voice, background }
+    /// Absent in older projects. Keep their Apple mix exactly as saved.
+    var mode: Mode? = nil
     var on = true
     var amount = 100.0
 

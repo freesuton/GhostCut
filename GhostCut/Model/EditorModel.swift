@@ -2756,7 +2756,7 @@ final class EditorModel: ObservableObject {
                 if c.levels != nil { c.levels = LevelsAdjust() }
                 if c.mask != nil { c.mask = ClipMask() }
                 if c.greenScreen != nil { c.greenScreen = ChromaKey() }
-                if c.voiceIsolation != nil { c.voiceIsolation = VoiceIsolation() }
+                if c.voiceIsolation != nil { c.voiceIsolation = c.voiceIsolation?.mode == nil ? VoiceIsolation() : nil }
                 if c.eq != nil { c.eq = Equalizer() }
                 p.clips[i] = c
             }

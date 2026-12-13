@@ -96,6 +96,7 @@ final class MediaStore: ObservableObject {
     private var waveformJobs = Set<UUID>()
     private var reversedWaveforms: [UUID: Waveform] = [:]
     private var reverseJobs: [UUID: Task<Void, Never>] = [:]
+    let separation = AudioSeparationStore()
     private var enhanceJobs: [UUID: Task<Void, Never>] = [:]
     /// Files whose sound is being split for Voice Isolation, and how far along (0...1).
     @Published private(set) var enhanceProgress: [UUID: Double] = [:]
@@ -278,6 +279,7 @@ final class MediaStore: ObservableObject {
         }
         reverseJobs[asset.id]?.cancel()
         reverseJobs[asset.id] = nil
+        separation.forget(asset.id)
         enhanceJobs[asset.id]?.cancel()
         enhanceJobs[asset.id] = nil
         enhanceProgress[asset.id] = nil
@@ -297,6 +299,7 @@ final class MediaStore: ObservableObject {
     func transcript(_ id: UUID) -> Transcript? { soundURL(id).flatMap { Transcripts.shared.transcript(for: $0) } }
 
     func forget(_ id: UUID) {
+        separation.forget(id)
         runtimes[id] = nil
         posters[id] = nil
         waveforms[id] = nil
@@ -312,6 +315,7 @@ final class MediaStore: ObservableObject {
     }
 
     private func adopt(_ rt: MediaRuntime, for asset: MediaAsset) {
+        if runtimes[asset.id] !== rt { separation.forget(asset.id) }
         runtimes[asset.id] = rt
         stamps[asset.id] = FileStamp(asset.path)
         if rt.videoTrack != nil {
@@ -614,26 +618,26 @@ final class MediaStore: ObservableObject {
 
     /// Waits until every enhanced clip's sound is ready (before exporting).
     func prepareEnhancedAudio(for project: Project) async {
-        let ids = Set(project.clips.filter { $0.kind == .audio && $0.voiceIsolation?.on == true }.compactMap(\.assetID))
+        let ids = Set(project.clips.filter { $0.kind == .audio && $0.voiceIsolation?.on == true && $0.voiceIsolation?.mode == nil }.compactMap(\.assetID))
         for id in ids { await prepareEnhancedAudio(id)?.value }
     }
 
     func needsEnhancedAudio(_ project: Project) -> Bool {
         project.clips.contains { c in
-            guard c.kind == .audio, c.voiceIsolation?.on == true, let id = c.assetID, let rt = runtimes[id] else { return false }
+            guard c.kind == .audio, c.voiceIsolation?.on == true, c.voiceIsolation?.mode == nil, let id = c.assetID, let rt = runtimes[id] else { return false }
             return rt.audioTrack != nil && rt.enhancedAudio == nil
         }
     }
 
     /// Waits until every reversed clip's sound is ready (before exporting).
     func prepareReversedAudio(for project: Project) async {
-        let ids = Set(project.clips.filter { $0.kind == .audio && $0.playsBackwards }.compactMap(\.assetID))
+        let ids = Set(project.clips.filter { $0.kind == .audio && $0.playsBackwards && SeparationKey($0) == nil }.compactMap(\.assetID))
         for id in ids { await prepareReversedAudio(id)?.value }
     }
 
     func needsReversedAudio(_ project: Project) -> Bool {
         project.clips.contains { c in
-            guard c.kind == .audio, c.playsBackwards, let id = c.assetID, let rt = runtimes[id] else { return false }
+            guard c.kind == .audio, c.playsBackwards, SeparationKey(c) == nil, let id = c.assetID, let rt = runtimes[id] else { return false }
             return rt.audioTrack != nil && rt.reversedAudio == nil
         }
     }

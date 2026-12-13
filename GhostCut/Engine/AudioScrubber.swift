@@ -82,7 +82,11 @@ final class AudioScrubber: @unchecked Sendable {
         var h = Hasher()
         h.combine(project.audioTracks)
         // Scrubbing plays without the equalizers, so a change to one doesn't render the mix again.
-        for var c in project.clips where c.kind == .audio { c.eq = nil; h.combine(c) }
+        for var c in project.clips where c.kind == .audio {
+            c.eq = nil
+            h.combine(c)
+            h.combine(media.separation.sound(c) != nil)
+        }
         for a in project.assets where a.kind != .image { h.combine(a.id); h.combine(media.runtimes[a.id] != nil); h.combine(media.runtimes[a.id]?.reversedAudio != nil) }
         let print = h.finalize()
         guard print != fingerprint else { return }
@@ -99,7 +103,7 @@ final class AudioScrubber: @unchecked Sendable {
         renderTask = Task.detached(priority: .utility) { [weak self] in
             guard let rendered = Self.renderAll(comp, mix: mix, boost: boost), !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self else { return }
+                guard let self, self.fingerprint == print else { return }
                 os_unfair_lock_lock(&self.lock)
                 self.samples = rendered
                 os_unfair_lock_unlock(&self.lock)

@@ -128,20 +128,32 @@ final class Exporter: ObservableObject {
             }
             return
         }
-        if media.needsReversedAudio(project) || media.needsEnhancedAudio(project) {
+        let wantsAudio = settings.format == .wav || settings.includeAudio
+        let pending = project.clips.contains { SeparationKey($0) != nil && media.separation.sound($0) == nil }
+        if wantsAudio && (pending || media.needsReversedAudio(project) || media.needsEnhancedAudio(project)) {
             // Reversed or enhanced clips' sound is still being made: wait for it first.
             state = .running
             measuringCancelled = false
             Task {
+                do {
+                    try await media.separation.prepareForExport(project, media: media)
+                } catch {
+                    state = measuringCancelled ? .idle : .failed(error.localizedDescription)
+                    return
+                }
                 await media.prepareReversedAudio(for: project)
                 await media.prepareEnhancedAudio(for: project)
                 guard !measuringCancelled else { state = .idle; return }
+                guard !media.needsReversedAudio(project), !media.needsEnhancedAudio(project),
+                      !project.clips.contains(where: { SeparationKey($0) != nil && media.separation.sound($0) == nil }) else {
+                    state = .failed("Audio preparation failed. Retry or restore Original.")
+                    return
+                }
                 state = .idle
-                start(project: project, media: media, settings: settings, url: url)
+                start(project: whole, media: media, settings: settings, url: url)
             }
             return
         }
-        let wantsAudio = settings.format == .wav || settings.includeAudio
         if let target = settings.loudness, wantsAudio,
            let mix = CompositionBuilder.build(project: project, media: media, renderSize: CGSize(width: 16, height: 16),
                                               includeVideo: false, includeAudio: true), mix.hasAudio {

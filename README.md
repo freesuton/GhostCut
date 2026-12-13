@@ -39,7 +39,8 @@ Download the latest release from [GitHub Releases](https://github.com/freesuton/
 - Solo, mute and set levels per track, with meters and waveforms
 - Even out audio levels across clips
 - Equalizer on any sound clip: presets like Clearer Voice and Background Music, or set Bass, Mid and Treble yourself
-- Voice Isolation: keep the voice and take out background noise
+- [Audio Separation](scripts/separation/README.md) keeps dialogue or background sound with the bundled offline BandIt v2 model. Select Original to restore the recording.
+- Classic Voice Isolation keeps the voice and reduces background noise.
 
 ### Export
 - Loudness targets: export at the right level for YouTube, podcasts or broadcast (-14 LUFS and others), no audio know-how needed
@@ -79,6 +80,8 @@ Run `./scripts/build-opencv.sh` once before opening Xcode. This downloads and ve
 OpenCV 4.12.0 (Apache-2.0), then builds static core, imgproc, video, calib3d, features2d and flann libraries
 under `build/cv/install` for video stabilization. It uses CMake and Ninja, or
 installs them into a local Python 3 virtual environment. Repeat after deleting `build/cv`.
+
+Build the offline FP32 audio assets on Apple Silicon with Python 3.12 and `./scripts/separation/build-mac.sh`. Repeat after deleting `build/separation`. The [model and third-party notices](scripts/separation/NOTICE.txt) cover the bundled audio components.
 
 Open `GhostCut.xcodeproj` and run the **GhostCut** scheme. Debug builds are signed to run on your own Mac, with no Apple Developer account needed; releases are signed with yours (see below). The app icon is built from `design/app-icon.webp` with `scripts/make-icon.sh`.
 

@@ -47,7 +47,9 @@ xcodebuild -exportArchive -quiet \
 APP_PATH="$WORK/export/$APP.app"
 # The bundled ffmpeg is signed on copy without a secure timestamp, which notarization refuses. Signed again with one,
 # then the app around it, so the app's seal covers the new signature.
-codesign --force --sign "$IDENTITY" --timestamp --options runtime "$APP_PATH/Contents/MacOS/ffmpeg"
+for component in MacOS/ffmpeg MacOS/gc-separate Frameworks/libonnxruntime.1.dylib; do
+  codesign --force --sign "$IDENTITY" --timestamp --options runtime "$APP_PATH/Contents/$component"
+done
 codesign --force --sign "$IDENTITY" --timestamp --options runtime --preserve-metadata=entitlements,requirements,flags "$APP_PATH"
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
