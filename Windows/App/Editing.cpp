@@ -393,7 +393,7 @@ void Editor::clearMarkers() {
 }
 void Editor::loadLook(QUrl url) {
     if(!url.isLocalFile() || !media::validCube(url.toLocalFile())) {
-        emit problem("Choose a valid 3D .cube lookup table (2–128 points per axis).");return;
+        emit problem("Choose a valid 3D .cube lookup table (2–256 points per axis).");return;
     }
     effect(false,"grade",{{"look",url.toLocalFile()},{"off",false}});
 }

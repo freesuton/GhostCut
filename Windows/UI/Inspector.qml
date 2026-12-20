@@ -266,7 +266,7 @@ Rectangle {
                 title:"Dynamic range";expanded:false;visible:!panel.first && !panel.captions
                 Choice {visible:parent.expanded;label:"";options:["SDR (Rec. 709)","HDR (HLG)"];current:editor.hdr?1:0;onPick:i=>editor.setHDR(i===1)}
                 Text {visible:parent.expanded;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim
-                    text:editor.hdr?"10-bit HEVC export. Preview uses SDR.":"HDR footage is converted to SDR."}
+                    text:editor.hdr?"10-bit HLG preview and HEVC export.":"HDR footage is converted to SDR."}
             }
             Section {
                 title:"Solid";visible:!!panel.visual?.solid

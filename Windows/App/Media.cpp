@@ -81,7 +81,7 @@ QStringList media::render(const gc::State& state, const QList<Asset>& assets, bo
     const bool part=partFrames>0;
     const bool intermediate=part && !preview;
     const bool wav=!preview && options["format"]=="wav";
-    const bool hdr=state.hdr && !preview && !wav;
+    const bool hdr=state.hdr && !wav && !(preview && options["sdr_preview"].toBool());
     const bool sound=preview || wav || options.value("audio",true).toBool();
     const bool hevc=hdr || (!preview && options["codec"]=="HEVC");
     const bool web=options["quality"]=="Web";
@@ -255,6 +255,9 @@ QStringList media::render(const gc::State& state, const QList<Asset>& assets, bo
     if(hdr){
         filters<<picture+"format=yuv420p10le,setparams=range=tv:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc[hlg]";
         picture="[hlg]";
+    } else if(!wav && !intermediate) {
+        filters<<picture+"format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[sdr]";
+        picture="[sdr]";
     }
     if(!sound)filters<<soundtrack+"anullsink";
     else if(!preview && !intermediate && options.contains("loudness")) {
@@ -283,7 +286,9 @@ QStringList media::render(const gc::State& state, const QList<Asset>& assets, bo
             if(hevc)args<<"-x265-params"<<(hdr?"pools=4:log-level=error:colorprim=9:transfer=18:colormatrix=9":"pools=4:log-level=error");
         }else args<<"-b:v"<<QString::number(qRound64(double(encodedWidth)*encodedHeight*std::min(state.rate,60.)*(web?.085:.2)*(hevc?.62:1)));
         if(hevc)args<<"-tag:v"<<"hvc1";
-        if(hdr)args<<"-bsf:v"<<"hevc_metadata=colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"<<"-color_primaries"<<"bt2020"<<"-colorspace"<<"bt2020nc"<<"-color_trc"<<"arib-std-b67";
+        if(hdr)args<<"-bsf:v"<<"hevc_metadata=colour_primaries=9:transfer_characteristics=18:matrix_coefficients=9"
+                   <<"-color_primaries"<<"bt2020"<<"-colorspace"<<"bt2020nc"<<"-color_trc"<<"arib-std-b67"<<"-color_range"<<"tv";
+        else args<<"-color_primaries"<<"bt709"<<"-colorspace"<<"bt709"<<"-color_trc"<<"bt709"<<"-color_range"<<"tv";
         args<<"-g"<<(preview?"15":"60");
         if (part) {
             // Compress the continuous soundtrack only once, after joining the parts.

@@ -171,6 +171,7 @@ void Editor::rebuild() {
     parts.clear();
     cacheHits=0;
     wholePreview=false;
+    sdrPreviewFallback=false;
     busy=!suspended && duration()>0;
     movie=QUrl{};
     liveMovie=busy && !restricted()?preview::directSource(timeline.state(),library):QUrl{};
@@ -187,7 +188,9 @@ void Editor::rebuild() {
             (!a.generated && !a.still && (!a.metadata.contains("transfer") || transfer=="smpte2084" || transfer=="arib-std-b67")))
             interim=false;
     }
-    renderInfo={{"layer_preview",interim},{"direct_available",!liveMovie.isEmpty()},{"status",busy?"building":"idle"}};
+    renderInfo={{"layer_preview",interim},{"direct_available",!liveMovie.isEmpty()},
+        {"hdr_preview",state.hdr && !sdrPreviewFallback},{"color_space",(state.hdr && !sdrPreviewFallback)?"bt2020-hlg":"bt709-sdr"},
+        {"status",busy?"building":"idle"}};
     emit previewChanged();
     if (busy) debounce.start(90);
     notify(busy?(liveMovie.isEmpty()?"Building preview…":"Live preview"):"Timeline empty");
@@ -208,9 +211,12 @@ void Editor::renderPart() {
     const auto encoder=previewEncoders.first();
     const int index=int(rendered.size());
     const bool segmented=parts.size()>1;
+    const bool hdrPreview=timeline.state().hdr && !sdrPreviewFallback;
     joining=index==parts.size();
     renderInfo["segments"]=parts.size();
-    renderInfo["encoder"]=encoder.isEmpty()?"libx264":("h264_"+encoder);
+    renderInfo["hdr_preview"]=hdrPreview;
+    renderInfo["color_space"]=hdrPreview?"bt2020-hlg":"bt709-sdr";
+    renderInfo["encoder"]=hdrPreview?(encoder.isEmpty()?"libx265":("hevc_"+encoder)):(encoder.isEmpty()?"libx264":("h264_"+encoder));
     renderInfo["cache_hits"]=cacheHits;
     renderInfo["completed"]=index;
     jobGeneration=generation;
@@ -226,12 +232,13 @@ void Editor::renderPart() {
         gc::State slice;
         if (segmented) {
             slice.rate=source.rate;slice.width=source.width;slice.height=source.height;
+            slice.hdr=source.hdr;
             slice.tracks=source.tracks;
             slice.clips=part.clips;
         }
         auto graph=cache.filePath("preview.txt");
         args=media::render(segmented?slice:source,library,true,graph,pendingFile,false,
-            {{"backend",encoder}},segmented?part.end-part.begin:0);
+            {{"backend",encoder},{"sdr_preview",sdrPreviewFallback}},segmented?part.end-part.begin:0);
         if (args.empty()) {previewFailed("Preview cache unavailable");return;}
         auto key=preview::fingerprint(args,graph);
         if (key.isEmpty()) {previewFailed("Cannot read preview graph");return;}
@@ -264,6 +271,10 @@ void Editor::finishPart(bool ok) {
             cacheHits=0;rendered.clear();debounce.start(0);
         } else if (!wholePreview && parts.size()>1) {
             wholePreview=true;
+            parts.clear();rendered.clear();cacheHits=0;debounce.start(0);
+        } else if (timeline.state().hdr && !sdrPreviewFallback) {
+            sdrPreviewFallback=true;
+            wholePreview=false;
             parts.clear();rendered.clear();cacheHits=0;debounce.start(0);
         } else previewFailed(error.isEmpty()?"Check FFmpeg or free disk space":error);
         return;

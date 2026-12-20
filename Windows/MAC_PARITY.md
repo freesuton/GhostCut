@@ -16,7 +16,7 @@
 | 2 时间轴与基础输出 | UI/TimelinePanel、TimelineLayout、TimelineCanvas，Model/EditorModel、Project，App/Shortcuts，Engine/Exporter | 轨道、插入、修剪、联动、分割、标记、快捷键、淡入淡出、导出 | 已实现部分，待 Windows 实机对照 |
 | 3 工程与工作区 | Model/Project、Workspace、MediaFolders，UI/TabStrip、SettingsView | 双向打开和保存、旧工程、缺失媒体重连、文件夹、多个标签页、恢复和首选项 | 已提供测试版，待 Windows 实机对照 |
 | 3.1 时间轴与序列 | UI/TimelinePanel、TimelineCanvas、InspectorView、ExportSheet，Model/EditorModel、Project，App/Shortcuts | 缩放滚动、轨道名、剪贴板、波纹裁剪、入出点、范围导出、帧率 | 已接入基础剪辑子集，待 Windows 实机对照 |
-| 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 4.0–4.5 已接入测试版，GPU 编码、HDR 显示和实际导入仍待实机对照 |
+| 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 0.7.7 已对齐 10 位 HLG 预览、Mac 调色与色调映射数学、Rec.709/HLG 色彩标记与 FCPXML 1.10 结构，物理 HDR 屏幕与显卡实机仍待对照 |
 | 5 防抖和音频分离 | Engine/Stabilization、AudioSeparation，UI/InspectorView、TimelineCanvas | 三种模式、分析与取消、剪裁重分析、缓存、仅人声或背景、还原、右键菜单 | 0.5.0 开发版已接入，待 Windows 实机验证 |
 | 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.6 提供 50 个 Mac 同名工具及 15 个编辑器工具，新增 Settings > Magic 与快捷全部还原，效果和客户端行为待实机比对 |
 | 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.7.0 已开始自动验收，Windows 实机及安装流程待验证 |
@@ -158,3 +158,11 @@
 - **消除 Mac 工程只读保护触发项**：原生支持 Mac 旧版 `reversedFrom` 倒放来源记录（读写保留、跨标签复制粘贴、再次倒放还原原始素材并支持撤销）；兼容显式 `null` 变换/转场字段、对象形式或含已删除素材 ID 的 `captionFixes` 及失效 `duckUnder` 轨道引用；仅对真正未知的未来变换字段、未知转场、无效防抖数据或同帧冲突标记保留保护模式。
 - **Settings 与 MCP 细节对齐**：设置窗口新增 **Magic** 分页（管理 5 个外部 AI 客户端连接与配置复制，无 Windows `Local`）；`set_preferences.settings_page` 支持 `"magic"`；`set_shortcut` 支持 `{"action":"all","shortcut":"default"}` 一键恢复全部默认快捷键；新增操作同步接入 `selection_action`（`add_dissolve`、`even_out_levels`）、`track_action`（`track="all"` 跨轨道 `close_all_gaps`）与 `delete_markers.all`。
 - **待实机验证**：Windows 11 真机菜单/快捷键/触控板与 Mac 逐像素对照、HDR 真实显示与调色一致性（Phase 7.6）、真实 Mac App 双向工程往返（Phase 7.7）以及 5 个真实 AI 客户端联调（Phase 7.8）。
+
+## Phase 7.6 · Dev 0.7.7
+
+- **真实 10 位 HLG 预览**：HDR 序列启用 10 位 Rec.2020 HLG HEVC 预览（`yuv420p10le` / `arib-std-b67` / `bt2020`），修复分段预览漏传 `hdr` 状态的问题，并在缺乏 10 位 HEVC 能力时自动回退 SDR 代理；`previewInfo` 同步暴露 `hdr_preview` 与 `color_space` 字段。
+- **调色与色调映射对齐 Mac**：[Grade.cpp](App/Grade.cpp) 对齐 Mac `ClipEffects.swift` 与 `SourceColor.swift`——调整渲染管线顺序为 `Grade → Hue/Saturation → Levels`，改用 33³ 3D LUT（保持中性灰精确节点）、支持最大 256³ `.cube` LUT、统一 15°–45° 色相区间权重与 Photoshop 式饱和度/亮度叠加（中性灰不受 Reds 偏移影响），并采用 Mac 标定曲线（`0.317 × y^0.88 + 0.0143` + `0.88` 饱和度收敛 + `0.85` 高光滚降）进行 HLG/PQ 到 SDR 色调映射。
+- **导出色彩信令完整化**：SDR 导出与预览显式写入 `bt709` 色彩原色/传递函数/矩阵与 `tv` 范围标记，HDR 导出在硬件和软件编码下统一写入 `bt2020` / `arib-std-b67` / `bt2020nc` / `tv` 标记。
+- **FCPXML 1.10 结构完全对齐 Mac**：[Interchange.cpp](App/Interchange.cpp) 按 Mac `FCPXMLExporter.swift` 重写——V1 作为主故事线 `<spine>`、同步关联音视频合并为单一 `<asset-clip>` 避免双轨重音、V2+ 与独立音频按片段局部偏移挂载为连接片段、补齐 `<transition>` / 独立素材 `<format>` / 音频声道采样率属性 / 标题 `fontColor` / 静音 `-96dB` / 约分有理数时间，同时保留选区导出与变速曲线分段 `<timeMap>`。
+- **实机待验**：Windows 11 物理 HDR 显示器上的实际亮度/色域呈现、NVIDIA/Intel/AMD 10 位 HEVC 硬件编码表现，以及导出 `.fcpxml` 在 Final Cut Pro 与 DaVinci Resolve 中的真实导入验收。

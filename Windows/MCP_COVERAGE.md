@@ -1,10 +1,10 @@
-# Windows Dev 0.7.6 编辑器与 MCP
+# Windows Dev 0.7.7 编辑器与 MCP
 
 完整构建提供 50 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取活动工程、片段 ID、选区和当前版本。切换工程或其他人改动时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
 
 ## Phase 7.4 预览状态
 
-- `get_project` 的 `preview.status` 返回 `idle`、`building`、`ready` 或 `failed`。`direct_available` 表示工程满足原片直放条件。开始生成后可查看 `segments`、`completed`、`cache_hits` 和 `encoder`。生成过程中编码器可能因失败而切换。
+- `get_project` 的 `preview.status` 返回 `idle`、`building`、`ready` 或 `failed`。`direct_available` 表示工程满足原片直放条件，`hdr_preview` 与 `color_space`（`bt2020-hlg` / `bt709-sdr`）指示当前预览色彩管线。开始生成后可查看 `segments`、`completed`、`cache_hits` 和 `encoder`。生成过程中编码器可能因失败而切换。
 - `get_editor_view` 的 `preview.direct` 表示时间轴播放器当前选择原片。`gpu_scene` 描述 Qt 场景图的渲染后端，无法据此判断硬件解码是否生效。`layer_preview` 表示内容适合在等待合成时按层预览，显示还取决于暂停状态和图层数。
 - `playback` 可在直放可用时提前播放。`get_frame` 等合成画面请求仍需等待后台预览就绪。`inspect_timeline` 可按 `time` 查询视频层的 `projection`。九个数按行排列，坐标基于归一化素材画面，空数组表示无防抖投影。
 - `export` 自动选择适用的分批渲染路径，继续用 `export_status` 查询进度。

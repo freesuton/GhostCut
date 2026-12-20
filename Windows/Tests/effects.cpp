@@ -111,9 +111,22 @@ int main(int argc,char** argv){
     CHECK(info("mix.wav").contains("pcm_s24le"));
     e.setHDR(true);render("hlg.mp4");
     auto hdr=info("hlg.mp4");CHECK(hdr.contains("arib-std-b67") && hdr.contains("yuv420p10le") && hdr.contains("hevc"));
+    // Phase 7.6: real 10-bit HLG preview proxy & explicit SDR bt709 color signaling.
+    wait([&]{return !e.preparing() && !e.preview().isEmpty();});
+    CHECK(e.previewInfo()["hdr_preview"].toBool() && e.previewInfo()["color_space"]=="bt2020-hlg");
+    auto hdrPreview=run({"-v","error","-show_streams","-of","json",e.preview().toLocalFile()},"ffprobe");
+    CHECK(hdrPreview.contains("arib-std-b67") && hdrPreview.contains("yuv420p10le") && hdrPreview.contains("hevc"));
+    auto sdrInfo=info("dissolve.mp4");
+    CHECK(sdrInfo.contains("bt709"));
+    e.action("Marker",15);
     render("timeline.fcpxml",{{"format","fcpxml"}});
     QFile f(path("timeline.fcpxml"));CHECK(f.open(QIODevice::ReadOnly));
-    QXmlStreamReader xml(&f);while(!xml.atEnd())xml.readNext();CHECK(!xml.hasError());
+    auto xmlBytes=f.readAll();
+    CHECK(xmlBytes.contains("FFVideoFormat180p30") && xmlBytes.contains("9-18-9 (Rec. 2020 HLG)"));
+    CHECK(xmlBytes.contains("tcFormat=\"NDF\"") && xmlBytes.contains("audioLayout=\"stereo\""));
+    CHECK(xmlBytes.contains("<asset-clip ") && xmlBytes.contains("<transition name=\"Cross Dissolve\""));
+    CHECK(xmlBytes.contains("lane=\"1\"") && xmlBytes.contains("<marker "));
+    QXmlStreamReader xml(xmlBytes);while(!xml.atEnd())xml.readNext();CHECK(!xml.hasError());
     CHECK(e.write(path("effects.ghostcut"),dir.path()));
     Editor copy;CHECK(copy.load(path("effects.ghostcut"),dir.path()) && !copy.restricted() && copy.hdr());
     CHECK(copy.clips()[0].toMap()["effects"].toMap()["grade"].toMap()["look"]=="Mono");
@@ -144,5 +157,21 @@ int main(int argc,char** argv){
     backwards.exportTo(url("inverted.mp4"));wait([&]{return !backwards.exporting();});
     auto lutFrames=frames("inverted.mp4");
     CHECK(lutFrames.size()==60*12 && uchar(lutFrames[0])>200 && uchar(lutFrames[2])<30);
+    // Phase 7.6: Hue/Saturation leaves neutral grey untouched when shifting Reds, and HLG->SDR tone mapping works.
+    run({"-v","error","-f","lavfi","-i","color=0x808080:s=320x180:r=30:d=1","-c:v","libx264",path("grey.mp4")});
+    Editor colorTest;colorTest.frameSize(320,180);
+    colorTest.importFiles({url("grey.mp4"),url("hlg.mp4")});
+    wait([&]{return !colorTest.importing();});
+    CHECK(colorTest.add(0,0,1,0));
+    colorTest.select(colorTest.clips().first().toMap()["id"].toInt(),false);
+    colorTest.effect(false,"hueSaturation",{{"shifts.reds.hue",120},{"shifts.reds.saturation",100}});
+    colorTest.exportTo(url("grey-check.mp4"));wait([&]{return !colorTest.exporting();});
+    auto gf=frames("grey-check.mp4");
+    CHECK(gf.size()==30*12 && std::abs(uchar(gf[0])-uchar(gf[1]))<4 && std::abs(uchar(gf[1])-uchar(gf[2]))<4);
+    colorTest.action("Delete",0);
+    CHECK(colorTest.add(1,0,1,0));
+    colorTest.exportTo(url("hlg-to-sdr.mp4"));wait([&]{return !colorTest.exporting();});
+    auto mapped=info("hlg-to-sdr.mp4");
+    CHECK(mapped.contains("bt709") && frames("hlg-to-sdr.mp4").size()>0);
     qInfo()<<"Effects OK";
 }

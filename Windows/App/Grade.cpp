@@ -24,7 +24,7 @@ struct Cube {
             if(line.isEmpty() || line.startsWith("TITLE") || line.startsWith("DOMAIN_"))continue;
             auto parts=line.split(' ');
             if(parts.size()==2 && parts[0]=="LUT_3D_SIZE") {
-                n=parts[1].toInt();if(n<2 || n>128)return false;
+                n=parts[1].toInt();if(n<2 || n>256)return false;
             }else {
                 if(parts.size()!=3 || int(data.size())>=n*n*n)return false;
                 RGB row{};
@@ -132,8 +132,72 @@ RGB look(RGB v,const QString& name) {
     }
     return v;
 }
-// Convert transfer functions in linear light. SDR reference white maps to HLG 75%.
-double hlg(double x){return x<=1./12?std::sqrt(3*x):.17883277*std::log(12*x-.28466892)+.55991073;}
+// Exact HSL conversion and Photoshop-style Hue/Saturation matching GhostCut/Engine/ClipEffects.swift.
+RGB toHsl(RGB c) {
+    double mx=std::max({c[0],c[1],c[2]}),mn=std::min({c[0],c[1],c[2]}),l=(mx+mn)/2;
+    double d=mx-mn;
+    if(d<=1e-9)return {0,0,l};
+    double s=l>.5?d/(2-mx-mn):d/(mx+mn);
+    double h=0;
+    if(mx==c[0])h=(c[1]-c[2])/d+(c[1]<c[2]?6:0);
+    else if(mx==c[1])h=(c[2]-c[0])/d+2;
+    else h=(c[0]-c[1])/d+4;
+    return {h*60,s,l};
+}
+RGB fromHsl(double h,double s,double l) {
+    if(s<=1e-9)return {l,l,l};
+    double q=l<.5?l*(1+s):l+s-l*s,p=2*l-q;
+    auto f=[&](double t) {
+        if(t<0)t+=1;
+        if(t>1)t-=1;
+        if(t<1./6)return p+(q-p)*6*t;
+        if(t<.5)return q;
+        if(t<2./3)return p+(q-p)*(2./3-t)*6;
+        return p;
+    };
+    double hh=h/360;
+    return {f(hh+1./3),f(hh),f(hh-1./3)};
+}
+RGB applyHueSaturation(RGB v,const QJsonObject& shifts) {
+    if(shifts.empty())return v;
+    static const QStringList ranges{"master","reds","yellows","greens","cyans","blues","magentas"};
+    auto [h,s,l]=toHsl({unit(v[0]),unit(v[1]),unit(v[2])});
+    double dh=0,ds=0,dl=0;
+    for(int i=0;i<ranges.size();++i) {
+        auto it=shifts.find(ranges[i]);
+        if(it==shifts.end() || !it.value().isObject())continue;
+        auto sh=it.value().toObject();
+        double shH=sh["hue"].toDouble(),shS=sh["saturation"].toDouble(),shL=sh["lightness"].toDouble();
+        if(!shH && !shS && !shL)continue;
+        double w=1;
+        if(i>0) {
+            if(s<=1e-9)continue;
+            double center=(i-1)*60.;
+            double d=std::abs(std::fmod(h-center+540.,360.)-180.);
+            w=d<=15?1:d>=45?0:1-(d-15)/30.;
+            if(w<=0)continue;
+        }
+        dh+=shH*w;
+        ds+=shS/100.*w;
+        dl+=shL/100.*w;
+    }
+    ds=std::clamp(ds,-1.,1.);
+    dl=std::clamp(dl,-1.,1.);
+    h=std::fmod(h+dh+720.,360.);
+    if(s>1e-9) s=ds<0?s*(1+ds):s+(1-s)*ds;
+    l=dl<0?l*(1+dl):l+(1-l)*dl;
+    return fromHsl(h,unit(s),unit(l));
+}
+// Convert transfer functions in linear light matching GhostCut/Engine/SourceColor.swift.
+// HLG puts diffuse white at 75% (scene light 0.2647, BT.2408); PQ puts diffuse white at 203 nits.
+double hlg(double x){return x<=1./12?std::sqrt(3*std::max(0.,x)):.17883277*std::log(12*x-.28466892)+.55991073;}
+double rec709Oetf(double x){double v=unit(x);return v<.018?4.5*v:1.099*std::pow(v,.45)-.099;}
+RGB rollOff(RGB c,double knee) {
+    double peak=std::max({c[0],c[1],c[2]});
+    if(peak<=knee)return c;
+    double scale=(knee+(1-knee)*(1-std::exp(-(peak-knee)/(1-knee))))/peak;
+    return {c[0]*scale,c[1]*scale,c[2]*scale};
+}
 RGB convert(RGB v,QString transfer,bool hdr) {
     bool pq=transfer=="smpte2084",arib=transfer=="arib-std-b67";
     if(hdr && arib)return v;
@@ -142,22 +206,37 @@ RGB convert(RGB v,QString transfer,bool hdr) {
         for(auto& x:v)x=x<.081?x/4.5:std::pow((x+.099)/1.099,1/.45);
         auto [r,g,b]=v;
         v={.6274*r+.3293*g+.0433*b,.0691*r+.9195*g+.0114*b,.0164*r+.088*g+.8956*b};
-        for(auto& x:v)x=hlg(x*.265);
+        for(auto& x:v)x=hlg(x*.2647);
         return v;
     }
+    // Decode HDR to linear light where diffuse white = 1.0 (BT.2408).
     for(auto& x:v) {
         if(pq) {
-            double y=std::pow(x,32./2523);
-            x=std::pow(10*std::pow(std::max(0.,y-.8359375)/(18.8515625-18.6875*y),16384./2610),1/1.2);
-        } else x=x<=.5?x*x/3:(std::exp((x-.55991073)/.17883277)+.28466892)/12;
+            double p=std::pow(std::max(0.,x),32./2523);
+            double y=std::pow(std::max(0.,p-.8359375)/(18.8515625-18.6875*p),16384./2610);
+            x=y*(10000./203.);
+        } else {
+            double e=x<=.5?x*x/3:(std::exp((x-.55991073)/.17883277)+.28466892)/12;
+            x=e/.2647;
+        }
     }
-    if(hdr){for(auto& x:v)x=hlg(x);return v;}
+    if(hdr) {
+        for(auto& x:v)x=hlg(x*.2647);
+        return v;
+    }
     auto [r,g,b]=v;
-    v={1.6605*r-.5876*g-.0729*b,-.1246*r+1.1329*g-.0083*b,-.0182*r-.1006*g+1.1188*b};
-    for(auto& x:v) {
-        x=std::max(0.,x);x=unit(5*x/(1+4*x));
-        x=x<.018?4.5*x:1.099*std::pow(x,.45)-.099;
+    v={std::max(0.,1.6605*r-.5876*g-.0729*b),
+       std::max(0.,-.1246*r+1.1329*g-.0083*b),
+       std::max(0.,-.0182*r-.1006*g+1.1188*b)};
+    double y=.2126*v[0]+.7152*v[1]+.0722*v[2];
+    if(y>1e-6) {
+        double target=.317*std::pow(y,.88)+.0143*std::min(1.,y/.02);
+        double scale=target/y;
+        double grey=y*scale;
+        for(auto& x:v)x=grey+(x*scale-grey)*.88;
     }
+    v=rollOff(v,.85);
+    for(auto& x:v)x=rec709Oetf(x);
     return v;
 }
 }
@@ -171,7 +250,7 @@ QString media::gradeFilter(QJsonObject fx,QString transfer,bool hdr,const QStrin
     if(!hs["on"].toBool(true))hs={};
     bool wide=transfer=="smpte2084" || transfer=="arib-std-b67";
     if(!wide && !hdr && g.empty() && lv.empty() && hs.empty())return {};
-    QByteArray seed=QJsonDocument(QJsonArray{g,lv,hs,transfer,hdr}).toJson(QJsonDocument::Compact);
+    QByteArray seed=QJsonDocument(QJsonArray{g,lv,hs,transfer,hdr,3}).toJson(QJsonDocument::Compact);
     auto file="grade-"+QString::fromLatin1(QCryptographicHash::hash(seed,QCryptographicHash::Sha256).toHex())+".cube";
     auto path=QFileInfo(graph).dir().filePath(file);
     if(!QFile::exists(path)) {
@@ -184,27 +263,18 @@ QString media::gradeFilter(QJsonObject fx,QString transfer,bool hdr,const QStrin
         double low=lv["black"].toDouble(),high=std::max(low+1,lv["white"].toDouble(255));
         double gamma=std::clamp(lv["midtones"].toDouble(1),.01,10.);
         auto shifts=hs["shifts"].toObject();
-        const QStringList colors{"reds","yellows","greens","cyans","blues","magentas"};
-        QByteArray data="LUT_3D_SIZE 32\n";
-        for(int b=0;b<32;++b)for(int y=0;y<32;++y)for(int r=0;r<32;++r) {
-            RGB v=convert({r/31.,y/31.,b/31.},transfer,hdr);
+        constexpr int dim=33;
+        QByteArray data="LUT_3D_SIZE 33\n";
+        for(int b=0;b<dim;++b)for(int y=0;y<dim;++y)for(int r=0;r<dim;++r) {
+            RGB v=convert({r/32.,y/32.,b/32.},transfer,hdr);
             if(!name.isEmpty()) {
                 RGB style=lut.n?lut.sample(v):look(v,name);
                 for(int i=0;i<3;++i)v[i]+=(style[i]-v[i])*mix;
             }
             v=user.apply(v);
+            // Match Mac pipeline order: Grade -> Hue/Saturation -> Levels.
+            if(!shifts.empty())v=applyHueSaturation(v,shifts);
             if(!lv.empty())for(auto& x:v)x=std::pow(unit((x*255-low)/(high-low)),1/gamma);
-            for(auto it=shifts.begin();it!=shifts.end();++it) {
-                auto shift=it.value().toObject();
-                auto col=QColor::fromRgbF(unit(v[0]),unit(v[1]),unit(v[2]));
-                double h=std::max(0.,360.*col.hslHueF());
-                double weight=it.key()=="master"?1:unit(1-std::abs(std::remainder(h-60*colors.indexOf(it.key()),360.))/60);
-                double light=shift["lightness"].toDouble()*weight/100;
-                col=QColor::fromHslF(std::fmod(h+shift["hue"].toDouble()*weight+720,360.)/360,
-                    unit(col.hslSaturationF()*(1+shift["saturation"].toDouble()*weight/100)),
-                    unit(col.lightnessF()*(1-std::abs(light))+std::max(0.,light)));
-                v={col.redF(),col.greenF(),col.blueF()};
-            }
             for(int i=0;i<3;++i)data+=QByteArray::number(unit(v[i]),'f',6)+(i==2?'\n':' ');
         }
         QSaveFile output(path);

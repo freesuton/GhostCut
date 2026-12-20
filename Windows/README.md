@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.7.6
+# GhostCut Windows Dev 0.7.7
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,13 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 7.6 · HDR preview, color grading and FCPXML parity
+
+- HDR sequences now generate 10-bit Rec.2020 HLG HEVC previews (`yuv420p10le`, `arib-std-b67`, `bt2020`) with automatic fallback to SDR H.264 if 10-bit HEVC preview fails, and report `hdr_preview` / `color_space` in preview status.
+- Color grading and tone mapping in `Grade.cpp` now match Mac `ClipEffects.swift` and `SourceColor.swift`: `Grade → Hue/Saturation → Levels` order, 33³ internal 3D LUT grid, up to 256³ external `.cube` LUTs, 15°–45° hue range blending (preserving neutral greys), and Mac's HLG/PQ-to-SDR highlight roll-off curve.
+- Both SDR (`bt709`) and HDR (`bt2020` / `arib-std-b67`) exports now emit explicit color primaries, transfer, matrix and range signaling across CPU and GPU encoders.
+- FCPXML 1.10 export now matches Mac `FCPXMLExporter.swift`: primary V1 `<spine>`, merged linked V+A `<asset-clip>`, connected V2+/audio lanes with segment-local offsets, `<transition>` elements, per-asset `<format>` declarations, title `fontColor`, muted `-96dB`, and reduced rational times alongside piecewise-linear speed-ramp `<timeMap>`.
 
 ## Phase 7.5 · Editor parity and Mac compatibility
 

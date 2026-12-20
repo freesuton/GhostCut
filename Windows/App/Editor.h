@@ -255,7 +255,7 @@ private:
     QStringList rendered;
     QString pendingFile,finishedFile;
     QStringList previewEncoders;
-    bool joining=false,wholePreview=false;
+    bool joining=false,wholePreview=false,sdrPreviewFallback=false;
     void renderPart();
     void finishPart(bool ok);
     void previewFailed(QString reason);
