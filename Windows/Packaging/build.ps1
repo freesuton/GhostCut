@@ -4,6 +4,30 @@ $ErrorActionPreference = 'Stop'
 function Assert-NativeSuccess {
     if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" }
 }
+function Invoke-CodeSign([string]$TargetPath) {
+    $timestamp = if ($env:GHOSTCUT_TIMESTAMP_URL) { $env:GHOSTCUT_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+    if ($env:GHOSTCUT_SIGN_CMD) {
+        $cmd = $env:GHOSTCUT_SIGN_CMD.Replace('{file}', $TargetPath)
+        Invoke-Expression $cmd
+        Assert-NativeSuccess
+    } elseif ($env:GHOSTCUT_SIGN_PFX -or $env:GHOSTCUT_SIGN_THUMBPRINT) {
+        $signtool = Get-Command signtool.exe -ErrorAction Stop
+        $signArgs = @('sign', '/fd', 'SHA256', '/tr', $timestamp, '/td', 'SHA256')
+        if ($env:GHOSTCUT_SIGN_PFX) {
+            $signArgs += @('/f', $env:GHOSTCUT_SIGN_PFX)
+            if ($env:GHOSTCUT_SIGN_PASSWORD) { $signArgs += @('/p', $env:GHOSTCUT_SIGN_PASSWORD) }
+        } else {
+            $signArgs += @('/sha1', $env:GHOSTCUT_SIGN_THUMBPRINT)
+        }
+        $signArgs += $TargetPath
+        & $signtool.Source @signArgs
+        Assert-NativeSuccess
+    } else {
+        return
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $TargetPath
+    if ($sig.Status -ne 'Valid') { throw "Code signature verification failed for $TargetPath ($($sig.Status))" }
+}
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $build = "$root/build/windows-msvc"
 $stage = "$build/package"
@@ -30,6 +54,8 @@ cmake --build "$build/obj" --parallel 4
 Assert-NativeSuccess
 Copy-Item "$ff/bin/ffmpeg.exe","$ff/bin/ffprobe.exe" "$build/obj/"
 Copy-Item "$speech/win/bin/whisper-cli.exe","$speech/speech.bin" "$build/obj/"
+python "$root/Windows/Tests/windows_runtime.py" "$build/obj"
+Assert-NativeSuccess
 ctest --test-dir "$build/obj" '--no-tests=error' --output-on-failure --output-junit "$build/acceptance.xml"
 Assert-NativeSuccess
 if (!$Package) { return }
@@ -58,6 +84,9 @@ if (!$crt) { throw 'Missing MSVC x64 runtime DLLs' }
 Copy-Item "$($crt.FullName)/*.dll" "$stage/"
 windeployqt.exe --release --no-translations --no-compiler-runtime --qmldir "$root/Windows/UI" "$stage/GhostCutDev.exe"
 Assert-NativeSuccess
+foreach ($exe in @('GhostCutDev.exe','ghostcut-mcp.exe','gc-separate.exe')) {
+    Invoke-CodeSign "$stage/$exe"
+}
 # Launch the staged bundle without the local Qt SDK or a system FFmpeg.
 $oldPath = $env:Path
 try {
@@ -74,4 +103,7 @@ Assert-NativeSuccess
 $installer = "$build/GhostCut-Dev-$version-x64-Setup.exe"
 & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V3 "/DGC_VERSION=$version" "/DSTAGE=$stage" "/DOUTPUT=$installer" "/DUNINSTALL_FILES=$build/uninstall.nsh" "$PSScriptRoot/Setup.nsi"
 Assert-NativeSuccess
+Invoke-CodeSign $installer
+$sha = (Get-FileHash $installer -Algorithm SHA256).Hash
+Set-Content -LiteralPath "$installer.sha256" -Value "$sha  $(Split-Path $installer -Leaf)" -Encoding Ascii
 Get-FileHash $installer -Algorithm SHA256

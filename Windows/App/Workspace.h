@@ -2,6 +2,7 @@
 #include "Editor.h"
 #include "AgentHub.h"
 #include "Magic.h"
+#include "Updates.h"
 #include <QLockFile>
 #include <memory>
 
@@ -9,6 +10,7 @@ class Workspace final : public QObject {
     Q_OBJECT
     Q_PROPERTY(Magic* magic READ magic CONSTANT)
     Q_PROPERTY(AgentHub* agents READ agents CONSTANT)
+    Q_PROPERTY(Updates* updates READ updates CONSTANT)
     Q_PROPERTY(Editor* editor READ editor NOTIFY switched)
     Q_PROPERTY(int active READ active NOTIFY tabsChanged)
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
@@ -21,10 +23,12 @@ class Workspace final : public QObject {
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY preferencesChanged)
     Q_PROPERTY(bool listView READ listView WRITE setListView NOTIFY preferencesChanged)
     Q_PROPERTY(bool simpleTime READ simpleTime WRITE setSimpleTime NOTIFY preferencesChanged)
+    Q_PROPERTY(bool autoCheckUpdates READ autoCheckUpdates WRITE setAutoCheckUpdates NOTIFY preferencesChanged)
 public:
     explicit Workspace(QString directory={});
     Magic* magic();
     AgentHub* agents() const {return hub;}
+    Updates* updates() const {return updater;}
     Editor* editor() const {return current;}
     int active() const;
     QVariantList tabs() const;
@@ -35,6 +39,7 @@ public:
     QString theme() const {return appearance;}
     bool listView() const {return list;}
     bool simpleTime() const {return simple;}
+    bool autoCheckUpdates() const {return autoUpdates;}
     QVariantMap shortcuts() const {return overrides;}
     bool playFromSkimmer() const {return fromSkimmer;}
     QString settingsPage() const {return page;}
@@ -46,6 +51,7 @@ public:
     void setTheme(QString value);
     void setListView(bool value);
     void setSimpleTime(bool value);
+    void setAutoCheckUpdates(bool value);
     Q_INVOKABLE void copyClips(bool cut);
     Q_INVOKABLE int pasteClips(int frame);
     Q_INVOKABLE void newTab();
@@ -88,9 +94,10 @@ private:
     QList<Tab> pages;
     Magic* controller=nullptr;
     AgentHub* hub=nullptr;
+    Updates* updater=nullptr;
     Editor* current=nullptr;
     QString home,appearance="dark";
-    bool xmlExport=false,automatic=true,list=false,simple=false,quitting=false;
+    bool xmlExport=false,automatic=true,list=false,simple=false,autoUpdates=true,quitting=false;
     QStringList recents;
     QString page;
     bool fromSkimmer=true;

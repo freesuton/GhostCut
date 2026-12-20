@@ -20,7 +20,7 @@ Dialog {
             Tool {required property int index;required property string modelData;text:modelData;checked:(index===1)===parent.second;onClicked:parent.pick(index===1)}
         }
     }
-    readonly property string page:["general","shortcuts","magic"].includes(workspace.settingsPage)?workspace.settingsPage:Mac.defaultSettings
+    readonly property string page:["general","shortcuts","magic","updates"].includes(workspace.settingsPage)?workspace.settingsPage:Mac.defaultSettings
     property string recording:""
     property string message:""
     property string magicMessage:""
@@ -52,7 +52,7 @@ Dialog {
             Row {
                 anchors.centerIn:parent;spacing:2
                 Repeater {
-                    model:[{key:"general",label:"General",icon:"⚙"},{key:"shortcuts",label:"Shortcuts",icon:"⌨"},{key:"magic",label:"Magic",icon:"✧"}]
+                    model:[{key:"general",label:"General",icon:"⚙"},{key:"shortcuts",label:"Shortcuts",icon:"⌨"},{key:"magic",label:"Magic",icon:"✧"},{key:"updates",label:"Updates",icon:"↻"}]
                     Rectangle {
                         id:tab;required property int index;required property var modelData
                         objectName:"settingsTab_"+modelData.key
@@ -304,6 +304,77 @@ Dialog {
                 visible:!!settings.magicMessage;Layout.fillWidth:true;wrapMode:Text.Wrap
                 font.pixelSize:11;color:uiTheme.textDim;text:settings.magicMessage
             }
+        }
+        ColumnLayout {
+            visible:settings.page==="updates";Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:24;spacing:14
+            objectName:"settingsUpdatesPage"
+            Caption {text:"Updates";font.pixelSize:19;font.bold:true}
+            Rectangle {
+                Layout.fillWidth:true;implicitHeight:softwareUpdateBox.implicitHeight+28;radius:10;color:uiTheme.field;border.color:uiTheme.outline
+                ColumnLayout {
+                    id:softwareUpdateBox;anchors.fill:parent;anchors.margins:14;spacing:10
+                    Caption {text:"Software Update";font.weight:Font.DemiBold}
+                    RowLayout {
+                        Caption {text:"Installed version";color:uiTheme.textDim;Layout.fillWidth:true}
+                        Caption {objectName:"installedVersionLabel";text:"GhostCut Windows Dev "+workspace.updates.currentVersion}
+                    }
+                    RowLayout {
+                        Caption {text:"Last checked";color:uiTheme.textDim;Layout.fillWidth:true}
+                        Caption {text:workspace.updates.lastChecked}
+                    }
+                    Rectangle {Layout.fillWidth:true;height:1;color:uiTheme.outline}
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Caption {text:"Check for updates automatically";Layout.fillWidth:true}
+                        Switch {
+                            id:autoUpdateSwitch;objectName:"autoCheckUpdatesToggle"
+                            checked:workspace.autoCheckUpdates;onClicked:workspace.autoCheckUpdates=checked
+                            indicator:Rectangle {
+                                width:34;height:20;radius:10;color:autoUpdateSwitch.checked?uiTheme.accent:uiTheme.control
+                                Rectangle {x:autoUpdateSwitch.checked?16:2;y:2;width:16;height:16;color:"white";radius:8}
+                            }
+                        }
+                    }
+                    RowLayout {
+                        spacing:8
+                        Tool {
+                            objectName:"checkUpdatesButton"
+                            text:workspace.updates.checking?"Checking…":"Check for Updates…"
+                            enabled:!workspace.updates.checking
+                            onClicked:workspace.updates.check(true)
+                        }
+                        Tool {
+                            objectName:"downloadUpdateButton"
+                            visible:workspace.updates.hasUpdate;primary:true
+                            text:"Download "+workspace.updates.availableVersion+"…"
+                            onClicked:workspace.updates.openDownload()
+                        }
+                    }
+                    Caption {
+                        visible:!!workspace.updates.message;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
+                        color:workspace.updates.status==="error"?"#e5735c":workspace.updates.hasUpdate?uiTheme.accent:uiTheme.textDim
+                        text:workspace.updates.message
+                    }
+                    Caption {
+                        visible:workspace.updates.hasUpdate && !!workspace.updates.releaseNotes
+                        Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim;maximumLineCount:5;elide:Text.ElideRight
+                        text:workspace.updates.releaseNotes
+                    }
+                }
+            }
+            Rectangle {
+                Layout.fillWidth:true;implicitHeight:releaseNotesBox.implicitHeight+28;radius:10;color:uiTheme.field;border.color:uiTheme.outline
+                ColumnLayout {
+                    id:releaseNotesBox;anchors.fill:parent;anchors.margins:14;spacing:10
+                    Caption {text:"Release Notes";font.weight:Font.DemiBold}
+                    Caption {
+                        Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12;color:uiTheme.textDim
+                        text:"Each update lists what’s new before you install it. Every version’s notes and checksums are on GitHub."
+                    }
+                    Tool {text:"View GitHub Releases";onClicked:workspace.updates.openReleases()}
+                }
+            }
+            Item {Layout.fillHeight:true}
         }
     }
 }

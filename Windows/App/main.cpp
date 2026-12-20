@@ -84,7 +84,10 @@ int main(int argc, char** argv) {
         }
     });
 #endif
-    if (!temporary) workspace.restore();
+    if (!temporary) {
+        workspace.restore();
+        workspace.updates()->scheduleAutomatic();
+    }
     workspace.handle(files);
     return app.exec();
 }

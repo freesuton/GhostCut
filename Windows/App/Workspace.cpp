@@ -33,6 +33,7 @@ Workspace::Workspace(QString directory):home(directory) {
         if (!lock->tryLock()) home.clear();
     }
     hub=new AgentHub(this,home);
+    updater=new Updates(this,home);
     pages.append(makeTab()); current=pages.first().model;
 }
 
@@ -83,6 +84,7 @@ void Workspace::restore() {
     auto session=QJsonDocument::fromJson(file.readAll()).object();
     xmlExport=session["fcpxmlExport"].toBool();
     automatic=session["autosave"].toBool(true);list=session["list"].toBool();simple=session["simple"].toBool();
+    autoUpdates=session["autoCheckUpdates"].toBool(true);
     page=session["settingsPage"].toString();
     fromSkimmer=session["fromSkimmer"].toBool(true);
     overrides=session["shortcuts"].toObject().toVariantMap();
@@ -119,7 +121,7 @@ bool Workspace::remember() {
     for (auto& t:pages) array.append(QJsonObject{{"path",t.path},{"id",t.id},{"hash",QString::fromLatin1(t.fingerprint)}});
     QJsonObject session{{"tabs",array},{"active",pages.at(active()).id},{"recent",QJsonArray::fromStringList(recents)},
         {"settingsPage",page},{"fromSkimmer",fromSkimmer},{"shortcuts",QJsonObject::fromVariantMap(overrides)},
-        {"fcpxmlExport",xmlExport},{"autosave",automatic},{"theme",appearance},{"simple",simple},{"list",list}};
+        {"fcpxmlExport",xmlExport},{"autosave",automatic},{"autoCheckUpdates",autoUpdates},{"theme",appearance},{"simple",simple},{"list",list}};
     QSaveFile out(home+"/workspace.json");
     auto data=QJsonDocument(session).toJson();
     if (out.open(QIODevice::WriteOnly) && out.write(data)==data.size() && out.commit()) return true;
@@ -142,6 +144,7 @@ void Workspace::settingsChanged() {emit preferencesChanged();remember();}
 void Workspace::setTheme(QString v) {appearance=v;settingsChanged();}
 void Workspace::setListView(bool v) {list=v;settingsChanged();}
 void Workspace::setSimpleTime(bool v) {simple=v;settingsChanged();}
+void Workspace::setAutoCheckUpdates(bool v) {autoUpdates=v;settingsChanged();}
 void Workspace::setAutosave(bool v) {
     automatic=v; settingsChanged();
     for (auto& t:pages) if (t.dirty) t.delay->start(2000);

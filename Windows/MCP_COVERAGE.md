@@ -1,4 +1,4 @@
-# Windows Dev 0.7.8 编辑器与 MCP
+# Windows Dev 0.7.10 编辑器与 MCP
 
 完整构建提供 50 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取活动工程、片段 ID、选区和当前版本。切换工程或其他人改动时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
 
@@ -88,7 +88,7 @@
 | Workspace.handle | 打开工程或导入素材 | workspace_action.action=open import_media |
 | Workspace.save Workspace.closeTab Workspace.quit | 保存、另存、关闭与退出 | save_project workspace_action.action=save_as workspace_action.action=close workspace_action.action=close_others workspace_action.action=quit |
 | Workspace.view Workspace.rememberView | 查看和设置预览倍率、源素材时间、工具栏开关、时间轴范围及视图 | get_editor_view set_editor_view.zoom set_editor_view.source_asset set_editor_view.source_time set_editor_view.show_sequence set_editor_view.left set_editor_view.top set_editor_view.rows set_editor_view.folder set_editor_view.query set_editor_view.panel |
-| Workspace.setTheme Workspace.setAutosave Workspace.setFcpxmlEnabled Workspace.setPlayFromSkimmer Workspace.setSettingsPage Workspace.setListView Workspace.setSimpleTime | 编辑器设置 | set_preferences.theme set_preferences.autosave set_preferences.fcpxml_enabled set_preferences.play_from_skimmer set_preferences.settings_page set_preferences.list_view set_preferences.simple_time |
+| Workspace.setTheme Workspace.setAutosave Workspace.setFcpxmlEnabled Workspace.setPlayFromSkimmer Workspace.setSettingsPage Workspace.setListView Workspace.setSimpleTime Workspace.setAutoCheckUpdates | 编辑器设置 | set_preferences.theme set_preferences.autosave set_preferences.fcpxml_enabled set_preferences.play_from_skimmer set_preferences.settings_page set_preferences.list_view set_preferences.simple_time set_preferences.auto_check_updates |
 | Editor.exportTo Editor.cancelExport | 视频、音频、FCPXML、硬件编码、导出状态与取消 | export.hardware export_status job_action.action=export_fcpxml job_action.action=cancel_export |
 | Key.new Key.open Key.closeTab Key.saveAs Key.previousTab Key.nextTab | 工程与标签页 | workspace_action |
 | Key.save | 保存 | save_project |

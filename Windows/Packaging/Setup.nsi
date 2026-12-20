@@ -135,6 +135,8 @@ Section "${APP}" Main
     WriteRegStr HKCU "${ARP}" "DisplayName" "${APP}"
     WriteRegStr HKCU "${ARP}" "DisplayVersion" "${GC_VERSION}"
     WriteRegStr HKCU "${ARP}" "Publisher" "GhostCut"
+    WriteRegStr HKCU "${ARP}" "URLInfoAbout" "https://github.com/freesuton/GhostCut"
+    WriteRegStr HKCU "${ARP}" "URLUpdateInfo" "https://github.com/freesuton/GhostCut/releases"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

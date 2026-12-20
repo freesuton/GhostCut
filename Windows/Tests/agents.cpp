@@ -223,7 +223,9 @@ int main(int argc,char** argv) {
     auto inspected=a.call("inspect_timeline",{{"time",2.5},{"asset_id",asset},{"track","V1"}}).toObject();
     CHECK(inspected["uses"]==1 && inspected["gap"]==false && !inspected["layers"].toArray().empty());
     CHECK(a.call("get_workspace").toObject()["active"].toInt()>=0);
-    CHECK(a.call("set_preferences",{{"simple_time",true},{"settings_page","magic"}}).toObject()["settings_page"]=="magic");
+    CHECK(a.call("get_workspace").toObject()["version"]==GHOSTCUT_VERSION);
+    CHECK(a.call("set_preferences",{{"simple_time",true},{"settings_page","magic"},{"auto_check_updates",false}}).toObject()["settings_page"]=="magic");
+    CHECK(a.call("set_preferences",{{"settings_page","updates"},{"auto_check_updates",true}}).toObject()["auto_check_updates"].toBool());
     CHECK(a.call("set_preferences",{{"simple_time",false},{"settings_page","shortcuts"}}).isObject());
     CHECK(a.call("selection_action",{{"action","even_out_levels"}}).isObject());
     CHECK(a.call("history",{{"action","undo"}}).isObject());

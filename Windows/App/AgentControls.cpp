@@ -41,7 +41,8 @@ QJsonArray AgentHub::controlDefinitions() {
     tool("workspace_action","New/open/select/close project tabs, save a new copy, or manage the recent list. Refresh get_project after switching.",
         {{"action",choice({"new","open","select","close","close_others","save_as","clear_recent","quit"})},{"tab",number(0,10000,true)},{"path",str}},{"action"});
     tool("set_preferences","Change the editor's General preferences.",{{"theme",choice({"auto","dark","grey","amber","light"})},
-        {"autosave",flag},{"list_view",flag},{"simple_time",flag},{"play_from_skimmer",flag},{"fcpxml_enabled",flag},{"settings_page",choice({"general","shortcuts","magic"})}});
+        {"autosave",flag},{"list_view",flag},{"simple_time",flag},{"play_from_skimmer",flag},{"fcpxml_enabled",flag},
+        {"auto_check_updates",flag},{"settings_page",choice({"general","shortcuts","magic","updates"})}});
     tool("select_clips","Select by project clip IDs. Empty clears selection. within_group picks members independently.",
         {{"clip_ids",Obj{{"type","array"},{"items",str},{"uniqueItems",true}}},{"within_group",flag}},{"clip_ids"});
     tool("selection_action","Apply to the current selection. Clip cut/copy/paste work across project tabs. Times are sequence seconds.",
@@ -115,7 +116,8 @@ QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
         return Obj{{"active",workspace->active()},{"tabs",Arr::fromVariantList(workspace->tabs())},{"recent",Arr::fromStringList(workspace->recent())},
             {"folders",Arr::fromVariantList(e.folders())},{"theme",workspace->theme()},{"autosave",workspace->autosave()},
             {"list_view",workspace->listView()},{"simple_time",workspace->simpleTime()},{"play_from_skimmer",workspace->playFromSkimmer()},
-            {"settings_page",workspace->settingsPage()},{"fcpxml_enabled",workspace->fcpxmlEnabled()},{"restricted",e.restricted()}};
+            {"settings_page",workspace->settingsPage()},{"fcpxml_enabled",workspace->fcpxmlEnabled()},
+            {"auto_check_updates",workspace->autoCheckUpdates()},{"version",workspace->updates()->currentVersion()},{"restricted",e.restricted()}};
     };
     if (name=="inspect_timeline") {
         Obj out;
@@ -171,6 +173,7 @@ QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
         if (args.contains("simple_time")) workspace->setSimpleTime(args["simple_time"].toBool());
         if (args.contains("play_from_skimmer")) workspace->setPlayFromSkimmer(args["play_from_skimmer"].toBool());
         if (args.contains("fcpxml_enabled")) workspace->setFcpxmlEnabled(args["fcpxml_enabled"].toBool());
+        if (args.contains("auto_check_updates")) workspace->setAutoCheckUpdates(args["auto_check_updates"].toBool());
         return work();
     }
     if (name=="get_editor_view" || name=="set_editor_view" || name=="set_shortcut") {

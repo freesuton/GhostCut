@@ -385,6 +385,32 @@ ApplicationWindow {
         }
     }
     SettingsPanel {id:settings}
+    Dialog {
+        id:aboutDialog;objectName:"aboutDialog";anchors.centerIn:Overlay.overlay;modal:true;width:440;title:"About GhostCut"
+        contentItem:ColumnLayout {
+            spacing:10
+            Label {
+                text:"GhostCut Windows Dev";font.pixelSize:17;font.bold:true;color:uiTheme.text
+                Layout.alignment:Qt.AlignHCenter
+            }
+            Label {
+                objectName:"aboutVersionLabel"
+                text:"Version "+workspace.updates.currentVersion+" (Windows x64)"
+                font.pixelSize:12;color:uiTheme.textDim;Layout.alignment:Qt.AlignHCenter
+            }
+            Label {
+                Layout.fillWidth:true;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter
+                font.pixelSize:11;color:uiTheme.textDim
+                text:"Open-source video editor with local MCP automation.\nUses FFmpeg, Qt 6.8.3 (LGPL v3), OpenCV, whisper.cpp, ONNX Runtime, BandIt v2, CLIP and YuNet.\nSee NOTICE.txt and Licenses/ in the application folder for full third-party notices."
+            }
+            RowLayout {
+                Layout.alignment:Qt.AlignHCenter;spacing:8
+                Tool {text:"GitHub Releases";flatStyle:true;onClicked:workspace.updates.openReleases()}
+                Tool {text:"Check for Updates…";flatStyle:true;onClicked:{aboutDialog.close();workspace.settingsPage="updates";settings.open();workspace.updates.check(true)}}
+            }
+        }
+        standardButtons:Dialog.Ok
+    }
     Menu {
         id:fileMenu
         MenuItem {text:"New Tab      "+root.hint("new");onTriggered:workspace.newTab()}
@@ -415,6 +441,8 @@ ApplicationWindow {
         MenuItem {text:"Export…      "+root.hint("export");enabled:!editor.restricted && !editor.transcribing && editor.duration>0 && !editor.exporting;onTriggered:root.chooseOutput()}
         MenuSeparator {}
         MenuItem {text:"Settings…                 Ctrl+,";onTriggered:settings.open()}
+        MenuItem {text:"Check for Updates…";onTriggered:{workspace.settingsPage="updates";settings.open();workspace.updates.check(true)}}
+        MenuItem {text:"About GhostCut";onTriggered:aboutDialog.open()}
     }
     Key {action:"new";onActivated:workspace.newTab()}
     Key {action:"open";onActivated:openProject.open()}
@@ -616,7 +644,7 @@ ApplicationWindow {
     Timer {id:stopAudio;interval:80;onTriggered:snippet.pause()}
     function keys(action) {return workspace.shortcuts[action]??Mac.keys[action]?.defaults??[]}
     function hint(action) {return keys(action)[0]||""}
-    readonly property bool keysEnabled:!magicPanel.visible && !exportPanel.visible && !matchBox.visible && !reanalyze.visible && !timeline.dialogOpen && !root.typing && !quitDialog.visible && !settings.visible && !warning.visible && !offline.visible && !removeDialog.visible
+    readonly property bool keysEnabled:!magicPanel.visible && !exportPanel.visible && !matchBox.visible && !reanalyze.visible && !timeline.dialogOpen && !root.typing && !quitDialog.visible && !settings.visible && !aboutDialog.visible && !warning.visible && !offline.visible && !removeDialog.visible
     component Key:Shortcut {required property string action;sequences:root.keys(action);enabled:root.keysEnabled}
     Shortcut {sequence:"Ctrl+C";enabled:root.keysEnabled;onActivated:workspace.copyClips(false)}
     Shortcut {sequence:"Ctrl+X";enabled:root.keysEnabled;onActivated:workspace.copyClips(true)}

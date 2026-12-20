@@ -1,4 +1,4 @@
-# Exercise HKCU registration only on a clean, disposable Windows runner.
+﻿# Exercise HKCU registration only on a clean, disposable Windows runner.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 $Installer = (Resolve-Path $Installer).Path
@@ -28,8 +28,11 @@ if ((Test-Path $key) -or (Get-Content $sample) -ne 'keep') { throw 'Non-empty ta
 
 Invoke-TestSetup "/S /D=$target" $true
 foreach ($file in @('ghostcut-mcp.exe','gc-separate.exe','BandIt-v2.onnx','onnxruntime.dll','onnxruntime_providers_shared.dll',
-                    'ffmpeg.exe','ffprobe.exe','Licenses/OpenCV.txt','Licenses/zlib.txt','Licenses/AudioSeparation/NOTICE.txt',
-                    'Licenses/AudioSeparation/ONNXRuntime.txt','Licenses/AudioSeparation/CC-BY-SA-4.0.txt','speech.bin','whisper-cli.exe','Whisper-LICENSE.txt','whisper.cpp-LICENSE.txt')) {
+                    'ffmpeg.exe','ffprobe.exe','vision/vision.onnx','vision/face.onnx','vision/labels.json',
+                    'Licenses/OpenCV.txt','Licenses/zlib.txt','Licenses/CLIP.txt','Licenses/YuNet.txt',
+                    'Licenses/AudioSeparation/NOTICE.txt','Licenses/AudioSeparation/ONNXRuntime.txt',
+                    'Licenses/AudioSeparation/CC-BY-SA-4.0.txt','speech.bin','whisper-cli.exe',
+                    'Whisper-LICENSE.txt','whisper.cpp-LICENSE.txt','NOTICE.txt','LGPL.txt','LICENSE.txt')) {
     if (!(Test-Path -LiteralPath (Join-Path $target $file))) { throw "Missing installed dependency $file" }
 }
 if ((Get-FileHash "$target/speech.bin").Hash -ne '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898') { throw 'Installed speech model is damaged' }
@@ -53,13 +56,27 @@ foreach ($binary in @($exe, "$target/ghostcut-mcp.exe", "$target/gc-separate.exe
     $lock = [IO.File]::Open($binary, 'Open', 'Read', 'Read')
     try { Invoke-TestSetup '/S' $false } finally { $lock.Dispose() }
 }
-Invoke-TestSetup '/S' $true
-if ((Get-ItemProperty $key).InstallLocation -ne $target) { throw 'Upgrade lost custom path' }
+$profileDir = Join-Path $env:LOCALAPPDATA 'GhostCut\GhostCut Windows Dev'
+$profileMarker = Join-Path $profileDir 'installer-preserve-check.tmp'
+$createdProfileDir = !(Test-Path $profileDir)
+New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+Set-Content -LiteralPath $profileMarker -Value 'preserve-user-settings'
+try {
+    Invoke-TestSetup '/S' $true
+    if ((Get-ItemProperty $key).InstallLocation -ne $target) { throw 'Upgrade lost custom path' }
+    if ((Get-Content -LiteralPath $profileMarker) -ne 'preserve-user-settings') { throw 'Upgrade touched user profile data' }
 
-$uninstall = Start-Process $uninstaller -ArgumentList '/S' -PassThru -Wait
-if ($uninstall.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path $shortcut) -or
-    (Test-Path $exe) -or (Test-Path $uninstaller) -or (Get-Content $owned) -ne 'keep') {
-    throw 'Uninstall failed or removed user data'
+    $uninstall = Start-Process $uninstaller -ArgumentList '/S' -PassThru -Wait
+    if ($uninstall.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path $shortcut) -or
+        (Test-Path $exe) -or (Test-Path $uninstaller) -or (Get-Content $owned) -ne 'keep') {
+        throw 'Uninstall failed or removed user data'
+    }
+    if ((Get-Content -LiteralPath $profileMarker) -ne 'preserve-user-settings') { throw 'Uninstall removed user profile data' }
+} finally {
+    if (Test-Path $profileMarker) { Remove-Item -LiteralPath $profileMarker -Force }
+    if ($createdProfileDir -and (Test-Path $profileDir) -and @(Get-ChildItem -LiteralPath $profileDir -Force).Count -eq 0) {
+        [IO.Directory]::Delete($profileDir, $false)
+    }
 }
 if (Test-Path $openCommand) { throw "GhostCut project handler still registered" }
 $leftovers = @(Get-ChildItem -LiteralPath $target -Recurse -File -Force)

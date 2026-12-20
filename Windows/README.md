@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.7.9
+# GhostCut Windows Dev 0.7.10
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,12 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 7.9 · Updates, About, code-signing and packaging readiness
+
+- Added `Updates.h` / `Updates.cpp` supporting Sparkle `appcast.xml` (Windows-filtered) and GitHub Releases JSON with strict HTTPS validation, SemVer comparison, persisted `lastCheck` and `autoCheckUpdates` (`workspace.json` + MCP `set_preferences.auto_check_updates`), and safe browser handoff without silent installer execution.
+- Completed Settings with the **Updates** tab (`General`, `Shortcuts`, `Magic`, `Updates` matching Mac) and added **File → Check for Updates…** and **About GhostCut** (version and third-party license notices).
+- Hardened `Windows/Packaging/build.ps1`, `Setup.nsi` and `Tests/installer.ps1` with optional Authenticode signing hooks (`GHOSTCUT_SIGN_PFX` / `GHOSTCUT_SIGN_THUMBPRINT` / `GHOSTCUT_SIGN_CMD`), SHA-256 output, `windows_runtime.py` gating, ARP info URLs, full vision/license verification, user-profile preservation checks, and the static `packaging_check` CTest.
 
 ## Phase 7.8 · Five AI client hardening & multi-agent integration
 

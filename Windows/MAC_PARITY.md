@@ -19,7 +19,7 @@
 | 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 0.7.7 已对齐 10 位 HLG 预览、Mac 调色与色调映射数学、Rec.709/HLG 色彩标记与 FCPXML 1.10 结构，物理 HDR 屏幕与显卡实机仍待对照 |
 | 5 防抖和音频分离 | Engine/Stabilization、AudioSeparation，UI/InspectorView、TimelineCanvas | 三种模式、分析与取消、剪裁重分析、缓存、仅人声或背景、还原、右键菜单 | 0.5.0 开发版已接入，待 Windows 实机验证 |
 | 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.9 完成 5 端配置备份/BOM/CRLF/路径迁移/冲突防护与 5 路真实 stdio 并发联调，物理客户端真机联调待 Phase 8 实机比对 |
-| 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.7.0 已开始自动验收，Windows 实机及安装流程待验证 |
+| 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.7.10 已完成 Phase 7.0–7.9 全量开发与自动化回归验收（20/20 CTest + x64 交叉编译），可进入 Phase 8 Windows 11 实机验收 |
 
 ## 自动检查
 
@@ -182,3 +182,22 @@
   - [SettingsPanel.qml](UI/SettingsPanel.qml) 的 **Magic** 分页补齐 5 个外部客户端（Claude、ChatGPT、Gemini、Antigravity、DeepSeek，无 Windows `Local`、无 Gemini CLI）引导说明、Gemini 的 `Show File` 按钮及活跃会话栏。
 - **全量 5 端深度集成测试**：扩展 [magic.cpp](Tests/magic.cpp) 与 [agents.cpp](Tests/agents.cpp)，在隔离临时目录（含中文与单引号路径 `演示's 工程`）内覆盖全部 5 端 `.before-ghostcut-dev` 备份保留、UTF-8 BOM + CRLF 保留、路径迁移/旧块升级恢复、JSON/TOML/YAML 外部冲突与损坏文件拦截、5 路真实 `ghostcut-mcp` 并发握手与独立光标归属、CRLF 帧解析、单端断开隔离与草稿会话隔离。
 - **待实机验证**：Phase 8 Windows 11 真机上与真实安装的 Claude Desktop / Claude Code / ChatGPT (Codex) / Gemini / Antigravity / DeepSeek Harness 账号联调。
+
+## Phase 7.9 · Dev 0.7.10（Phase 7 收官）
+
+- **自动更新与版本管理（[Updates.h](App/Updates.h) / [Updates.cpp](App/Updates.cpp)）**：
+  - 支持 Sparkle `appcast.xml`（自动按 `sparkle:os` 过滤 Windows x64，跳过 macOS 条目）与 GitHub Releases JSON 解析；严格校验 `https://`（拒绝 HTTP / 非法重定向 / 带凭据链接），支持 SemVer 及预发布号比较、2 MiB 响应上限、10 秒超时与上次检查时间持久化。
+  - 永不静默下载或执行安装器，检测到新版本后提供直达 GitHub Release/安装包的浏览器入口；正常交互启动时若开启自动检查且距上次检查超过 24 小时，延迟 8 秒后台静默检查（`--smoke` / `--open` 与测试模式禁用）。
+- **设置完整化与关于弹窗（[SettingsPanel.qml](UI/SettingsPanel.qml) / [Main.qml](UI/Main.qml)）**：
+  - 设置窗口补齐 **Updates** 分页，与 Mac `SettingsView.swift` 四页结构完全对齐（`General` / `Shortcuts` / `Magic` / `Updates`），展示当前版本、上次检查时间、自动检查开关（持久化至 `workspace.json` 并接入 MCP `set_preferences.auto_check_updates` 与 `settings_page="updates"`）、手动检查按钮与 GitHub Releases 链接。
+  - `File` 菜单新增 **Check for Updates…** 与 **About GhostCut** 对话框（展示版本号与 FFmpeg / Qt 6.8.3 / OpenCV / whisper.cpp / ONNX Runtime / BandIt v2 / CLIP / YuNet 第三方开源声明）。
+- **Windows 代码签名与打包/安装/卸载就绪（[build.ps1](Packaging/build.ps1) / [Setup.nsi](Packaging/Setup.nsi) / [installer.ps1](Tests/installer.ps1)）**：
+  - `build.ps1` 增加 `windows_runtime.py` 门禁、可选 Authenticode 签名钩子（通过 `GHOSTCUT_SIGN_PFX` / `GHOSTCUT_SIGN_THUMBPRINT` / `GHOSTCUT_SIGN_CMD` 启用，对 `GhostCutDev.exe`、`ghostcut-mcp.exe`、`gc-separate.exe` 和 Setup `.exe` 签名并校验，默认不打包）及 `.sha256` 校验文件生成。
+  - `Setup.nsi` 补齐 ARP `URLInfoAbout` / `URLUpdateInfo` 元数据；`installer.ps1` 补全视觉模型（`vision.onnx` / `face.onnx` / `labels.json`）与完整许可证清单检查，并验证升级与卸载过程不删除 `%LOCALAPPDATA%\GhostCut\GhostCut Windows Dev` 用户数据。
+  - 新增 `packaging_check` CTest，持续校验版本号同步、打包与安装测试清单一致性、NSIS 安全约束与第三方声明完整性。
+- **Phase 8 物理 Windows 11 实机验收清单（进入实机阶段执行）**：
+  1. NVIDIA / Intel / AMD 实机 GPU 驱动下 4K/长片硬件编码、10-bit HLG HDR 显示器画面与色准实测；
+  2. 真实 100%/125%/150%/200% DPI 物理屏幕、拼音输入法候选框、触控板手势与 Mac 成对截图比对；
+  3. 真实安装的 Claude / ChatGPT (Codex) / Gemini / Antigravity / DeepSeek Harness 账号联调与草稿工作流；
+  4. Final Cut Pro 与 DaVinci Resolve 导入导出 `.fcpxml`，以及真实 Mac App ↔ Windows 工程互开；
+  5. 洁净 Windows 11 实机运行签名打包后的 `Setup.exe` 与 `installer.ps1`（安装、文件关联双击打开、覆盖升级、卸载与用户数据保留）。

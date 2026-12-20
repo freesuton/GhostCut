@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QStandardPaths>
 #include <QThread>
 #include <QElapsedTimer>
 #include <iostream>
@@ -422,6 +423,89 @@ int main(int argc,char** argv) {
             wait([&]{return !e->importing();});
             CHECK(e->assets().size()==1);
         }
+    }
+    {
+        // Phase 7.9: Auto-update version comparison, Sparkle/GitHub feed parsing, HTTPS enforcement, and preference persistence.
+        CHECK(Updates::compareVersions("0.7.10","0.7.9")>0);
+        CHECK(Updates::compareVersions("v0.8.0","0.7.10")>0);
+        CHECK(Updates::compareVersions("0.8.0-rc1","0.8.0")<0);
+        CHECK(Updates::compareVersions("0.7.10","0.7.10")==0);
+        CHECK(Updates::isSafeUpdateUrl(QUrl("https://github.com/freesuton/GhostCut/releases")));
+        CHECK(!Updates::isSafeUpdateUrl(QUrl("http://github.com/freesuton/GhostCut/releases")));
+        CHECK(!Updates::isSafeUpdateUrl(QUrl("file:///C:/Windows/System32/calc.exe")));
+        CHECK(!Updates::isSafeUpdateUrl(QUrl("https://user:pass@example.com/a.exe")));
+
+        const QByteArray appcastXml=R"(<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>GhostCut</title>
+    <item>
+      <title>Version 9.0.0 Mac Only</title>
+      <enclosure url="https://example.com/GhostCut-9.0.0.dmg" sparkle:shortVersionString="9.0.0" sparkle:os="macos"/>
+    </item>
+    <item>
+      <title>Version 1.2.0 Windows</title>
+      <description>&lt;p&gt;Faster preview and HDR polish.&lt;/p&gt;</description>
+      <enclosure url="https://example.com/GhostCut-1.2.0-x64-Setup.exe" sparkle:shortVersionString="1.2.0" sparkle:os="windows"/>
+    </item>
+    <item>
+      <title>Insecure</title>
+      <enclosure url="http://example.com/GhostCut-2.0.0-x64-Setup.exe" sparkle:shortVersionString="2.0.0" sparkle:os="windows"/>
+    </item>
+  </channel>
+</rss>)";
+        const auto parsedXml=Updates::parseFeed(appcastXml);
+        CHECK(parsedXml.valid && parsedXml.version=="1.2.0" && parsedXml.url=="https://example.com/GhostCut-1.2.0-x64-Setup.exe");
+        CHECK(parsedXml.notes.contains("Faster preview"));
+
+        const QByteArray ghJson=R"({
+            "tag_name": "v1.3.0",
+            "draft": false,
+            "html_url": "https://github.com/freesuton/GhostCut/releases/tag/v1.3.0",
+            "body": "Signed Windows installer.",
+            "assets": [
+                {"name": "GhostCut-1.3.0-macOS.dmg", "browser_download_url": "https://github.com/freesuton/GhostCut/releases/download/v1.3.0/GhostCut-1.3.0-macOS.dmg"},
+                {"name": "GhostCut-Dev-1.3.0-x64-Setup.exe", "browser_download_url": "https://github.com/freesuton/GhostCut/releases/download/v1.3.0/GhostCut-Dev-1.3.0-x64-Setup.exe"}
+            ]
+        })";
+        const auto parsedGh=Updates::parseFeed(ghJson);
+        CHECK(parsedGh.valid && parsedGh.version=="1.3.0" && parsedGh.url.endsWith("-x64-Setup.exe"));
+        CHECK(!Updates::parseFeed("<rss><broken").valid);
+
+        QStandardPaths::setTestModeEnabled(true);
+        const auto updateHome=base+"/updates-home";
+        const auto feedFile=base+"/windows-appcast.xml";
+        {
+            QFile f(feedFile); CHECK(f.open(QIODevice::WriteOnly)); f.write(appcastXml);
+        }
+        qputenv("GHOSTCUT_UPDATE_FEED_URL",QUrl::fromLocalFile(feedFile).toString().toUtf8());
+        {
+            Workspace uw(updateHome);
+            CHECK(uw.autoCheckUpdates());
+            uw.setAutoCheckUpdates(false);
+            uw.updates()->check(true);
+            CHECK(uw.updates()->status()=="available" && uw.updates()->availableVersion()=="1.2.0");
+            CHECK(uw.updates()->lastChecked()!="Never");
+        }
+        {
+            QFile f(feedFile); CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate));
+            f.write(R"(<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>GhostCut</title></channel></rss>)");
+        }
+        {
+            Workspace uw2(updateHome);
+            uw2.restore();
+            CHECK(!uw2.autoCheckUpdates());
+            CHECK(uw2.updates()->lastChecked()!="Never");
+            uw2.updates()->check(true);
+            CHECK(uw2.updates()->status()=="up_to_date" && !uw2.updates()->hasUpdate());
+        }
+        qputenv("GHOSTCUT_UPDATE_FEED_URL","http://insecure.example.invalid/appcast.xml");
+        {
+            Workspace uw3(base+"/updates-insecure");
+            uw3.updates()->check(true);
+            CHECK(uw3.updates()->status()=="error" && uw3.updates()->message().contains("HTTPS"));
+        }
+        qunsetenv("GHOSTCUT_UPDATE_FEED_URL");
     }
     std::cout<<"Project OK\n";
 }
