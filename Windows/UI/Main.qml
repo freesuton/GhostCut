@@ -413,6 +413,56 @@ ApplicationWindow {
         }
         standardButtons:Dialog.Ok
     }
+    Dialog {
+        id:updateDialog;objectName:"updateDialog";anchors.centerIn:Overlay.overlay;modal:true;width:460;title:"Update Available"
+        contentItem:ColumnLayout {
+            spacing:12
+            Label {
+                objectName:"updateDialogHeading"
+                text:"A new version of GhostCut is available!"
+                font.pixelSize:15;font.bold:true;color:uiTheme.text
+                Layout.fillWidth:true;wrapMode:Text.Wrap
+            }
+            Label {
+                objectName:"updateDialogSummary"
+                text:"GhostCut "+workspace.updates.availableVersion+" is now available — you have "+workspace.updates.currentVersion+"."
+                font.pixelSize:12;color:uiTheme.textDim
+                Layout.fillWidth:true;wrapMode:Text.Wrap
+            }
+            Rectangle {
+                visible:!!workspace.updates.releaseNotes
+                Layout.fillWidth:true;implicitHeight:Math.min(140,updateNotesText.implicitHeight+20)
+                radius:8;color:uiTheme.field;border.color:uiTheme.outline
+                Label {
+                    id:updateNotesText;anchors.fill:parent;anchors.margins:10
+                    text:workspace.updates.releaseNotes;font.pixelSize:12;color:uiTheme.text
+                    wrapMode:Text.Wrap;elide:Text.ElideRight;maximumLineCount:6
+                }
+            }
+            RowLayout {
+                Layout.fillWidth:true;spacing:8
+                Tool {
+                    objectName:"skipUpdateButton";text:"Skip This Version";flatStyle:true
+                    onClicked:{workspace.updates.skipAvailable();updateDialog.close()}
+                }
+                Item {Layout.fillWidth:true}
+                Tool {
+                    objectName:"laterUpdateButton";text:"Remind Me Later"
+                    onClicked:updateDialog.close()
+                }
+                Tool {
+                    objectName:"installUpdateButton";text:"Download Update";primary:true
+                    onClicked:{workspace.updates.openDownload();updateDialog.close()}
+                }
+            }
+        }
+    }
+    Connections {
+        target:workspace.updates
+        function onPromptUpdate() {
+            if (!updateDialog.opened) updateDialog.open()
+        }
+    }
     Menu {
         id:fileMenu
         MenuItem {text:"New Tab      "+root.hint("new");onTriggered:workspace.newTab()}

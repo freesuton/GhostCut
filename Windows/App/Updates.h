@@ -15,6 +15,7 @@ class Updates final : public QObject {
     Q_PROPERTY(QString releaseNotes READ releaseNotes NOTIFY changed)
     Q_PROPERTY(QString downloadUrl READ downloadUrl NOTIFY changed)
     Q_PROPERTY(QString lastChecked READ lastChecked NOTIFY changed)
+    Q_PROPERTY(QString skippedVersion READ skippedVersion NOTIFY changed)
     Q_PROPERTY(bool checking READ checking NOTIFY changed)
     Q_PROPERTY(bool hasUpdate READ hasUpdate NOTIFY changed)
 public:
@@ -36,12 +37,14 @@ public:
     QString releaseNotes() const { return latestNotes; }
     QString downloadUrl() const { return latestUrl; }
     QString lastChecked() const;
+    QString skippedVersion() const { return skipped; }
     bool checking() const { return state == QLatin1String("checking"); }
     bool hasUpdate() const { return state == QLatin1String("available"); }
 
     Q_INVOKABLE void check(bool userInitiated = true);
     Q_INVOKABLE bool openDownload() const;
     Q_INVOKABLE bool openReleases() const;
+    Q_INVOKABLE void skipAvailable();
     void scheduleAutomatic();
 
     static int compareVersions(QString a, QString b);
@@ -52,6 +55,7 @@ public:
 
 signals:
     void changed();
+    void promptUpdate();
 
 private:
     Workspace* workspace;
@@ -62,10 +66,12 @@ private:
     QString latestVersion;
     QString latestNotes;
     QString latestUrl;
+    QString skipped;
     qint64 checkedAt = 0;
 
     QString settingsPath() const;
     QUrl feedUrl() const;
-    void applyResult(const QByteArray& data, bool userInitiated);
+    void fetchUrl(const QUrl& url, bool userInitiated, bool allowFallback);
+    void applyResult(const QByteArray& data, bool userInitiated, bool allowFallback);
     void recordCheckTime();
 };

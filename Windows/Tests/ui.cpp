@@ -281,7 +281,14 @@ int main(int argc,char**argv) {
     QTest::qWait(120);
     CHECK(find("settingsTab_updates") && find("settingsUpdatesPage") && find("settingsUpdatesPage")->isVisible());
     CHECK(find("installedVersionLabel") && find("installedVersionLabel")->property("text").toString().contains(GHOSTCUT_VERSION));
-    CHECK(find("autoCheckUpdatesToggle") && find("checkUpdatesButton"));
+    CHECK(find("autoCheckUpdatesLabel") && find("checkUpdatesButton"));
+    auto* updateDialog=window->findChild<QObject*>("updateDialog");
+    CHECK(updateDialog && !updateDialog->property("opened").toBool());
+    emit workspace.updates()->promptUpdate();
+    QTest::qWait(120);
+    CHECK(updateDialog->property("opened").toBool());
+    QMetaObject::invokeMethod(updateDialog,"close");
+    QTest::qWait(120);
     if (argc==2) CHECK(window->grabWindow().save(QString::fromLocal8Bit(argv[1])+".settings-updates.png"));
     workspace.setSettingsPage("general");
     workspace.setTheme("dark");

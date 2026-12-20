@@ -16,8 +16,8 @@
 
 namespace {
 constexpr qint64 kMaxFeedBytes = 2 * 1024 * 1024;
-constexpr qint64 kAutoCheckIntervalSecs = 24 * 3600;
 const QString kDefaultFeedUrl = QStringLiteral("https://raw.githubusercontent.com/freesuton/GhostCut/main/windows-appcast.xml");
+const QString kFallbackReleaseApiUrl = QStringLiteral("https://api.github.com/repos/freesuton/GhostCut/releases/latest");
 
 struct ParsedVersion {
     QList<int> parts;
@@ -60,7 +60,9 @@ QString stripHtml(QString text) {
 
 Updates::Updates(Workspace* w, QString directory) : QObject(w), workspace(w), home(std::move(directory)) {
     if (!settingsPath().isEmpty()) {
-        checkedAt = QSettings(settingsPath(), QSettings::IniFormat).value(QStringLiteral("lastCheck"), 0).toLongLong();
+        QSettings prefs(settingsPath(), QSettings::IniFormat);
+        checkedAt = prefs.value(QStringLiteral("lastCheck"), 0).toLongLong();
+        skipped = prefs.value(QStringLiteral("skippedVersion")).toString().trimmed();
     }
 }
 
@@ -231,9 +233,13 @@ void Updates::recordCheckTime() {
     }
 }
 
-void Updates::applyResult(const QByteArray& data, bool userInitiated) {
+void Updates::applyResult(const QByteArray& data, bool userInitiated, bool allowFallback) {
     const auto trimmed = data.trimmed();
     if (trimmed.isEmpty()) {
+        if (allowFallback) {
+            fetchUrl(QUrl(kFallbackReleaseApiUrl), userInitiated, false);
+            return;
+        }
         state = QStringLiteral("error");
         note = QStringLiteral("Update feed is empty.");
         emit changed();
@@ -243,6 +249,10 @@ void Updates::applyResult(const QByteArray& data, bool userInitiated) {
     const auto info = parseFeed(trimmed);
     if (!info.valid) {
         if (validXmlChannel) {
+            if (allowFallback) {
+                fetchUrl(QUrl(kFallbackReleaseApiUrl), userInitiated, false);
+                return;
+            }
             recordCheckTime();
             state = QStringLiteral("up_to_date");
             latestVersion.clear();
@@ -264,14 +274,73 @@ void Updates::applyResult(const QByteArray& data, bool userInitiated) {
         latestUrl = info.url;
         latestNotes = info.notes;
         note = QStringLiteral("GhostCut %1 is available.").arg(info.version);
-    } else {
-        state = QStringLiteral("up_to_date");
-        latestVersion.clear();
-        latestUrl.clear();
-        latestNotes.clear();
-        note = QStringLiteral("GhostCut Dev %1 is up to date.").arg(currentVersion());
+        const bool shouldPrompt = userInitiated || skipped.isEmpty() || compareVersions(info.version, skipped) != 0;
+        if (userInitiated && !skipped.isEmpty() && compareVersions(info.version, skipped) == 0) {
+            skipped.clear();
+            if (!settingsPath().isEmpty()) {
+                QSettings(settingsPath(), QSettings::IniFormat).remove(QStringLiteral("skippedVersion"));
+            }
+        }
+        emit changed();
+        if (shouldPrompt) emit promptUpdate();
+        return;
     }
+    state = QStringLiteral("up_to_date");
+    latestVersion.clear();
+    latestUrl.clear();
+    latestNotes.clear();
+    note = QStringLiteral("GhostCut Dev %1 is up to date.").arg(currentVersion());
     emit changed();
+}
+
+void Updates::fetchUrl(const QUrl& url, bool userInitiated, bool allowFallback) {
+    QNetworkRequest request(url);
+    request.setTransferTimeout(10000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GhostCut-Windows/%1").arg(currentVersion()));
+    if (url.host().compare(QStringLiteral("api.github.com"), Qt::CaseInsensitive) == 0) {
+        request.setRawHeader("Accept", "application/vnd.github+json");
+    }
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    auto* reply = network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, userInitiated, allowFallback] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (allowFallback) {
+                fetchUrl(QUrl(kFallbackReleaseApiUrl), userInitiated, false);
+                return;
+            }
+            // GitHub Releases returns 404 when no release has been published yet.
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 404 &&
+                reply->url().host().compare(QStringLiteral("api.github.com"), Qt::CaseInsensitive) == 0) {
+                recordCheckTime();
+                state = QStringLiteral("up_to_date");
+                latestVersion.clear();
+                latestUrl.clear();
+                latestNotes.clear();
+                note = QStringLiteral("GhostCut Dev %1 is up to date.").arg(currentVersion());
+                emit changed();
+                return;
+            }
+            state = QStringLiteral("error");
+            note = userInitiated ? QStringLiteral("Could not check for updates. Check your internet connection.") : QString();
+            emit changed();
+            return;
+        }
+        if (!isSafeUpdateUrl(reply->url())) {
+            state = QStringLiteral("error");
+            note = QStringLiteral("Rejected insecure update redirect.");
+            emit changed();
+            return;
+        }
+        const auto data = reply->read(kMaxFeedBytes + 1);
+        if (data.size() > kMaxFeedBytes) {
+            state = QStringLiteral("error");
+            note = QStringLiteral("Update feed is too large.");
+            emit changed();
+            return;
+        }
+        applyResult(data, userInitiated, allowFallback);
+    });
 }
 
 void Updates::check(bool userInitiated) {
@@ -295,38 +364,13 @@ void Updates::check(bool userInitiated) {
             emit changed();
             return;
         }
-        applyResult(file.readAll(), userInitiated);
+        applyResult(file.readAll(), userInitiated, false);
         return;
     }
 
-    QNetworkRequest request(url);
-    request.setTransferTimeout(10000);
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GhostCut-Windows/%1").arg(currentVersion()));
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    auto* reply = network.get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, userInitiated] {
-        reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError) {
-            state = QStringLiteral("error");
-            note = userInitiated ? QStringLiteral("Could not check for updates. Check your internet connection.") : QString();
-            emit changed();
-            return;
-        }
-        if (!isSafeUpdateUrl(reply->url())) {
-            state = QStringLiteral("error");
-            note = QStringLiteral("Rejected insecure update redirect.");
-            emit changed();
-            return;
-        }
-        const auto data = reply->read(kMaxFeedBytes + 1);
-        if (data.size() > kMaxFeedBytes) {
-            state = QStringLiteral("error");
-            note = QStringLiteral("Update feed is too large.");
-            emit changed();
-            return;
-        }
-        applyResult(data, userInitiated);
-    });
+    const bool allowFallback = qEnvironmentVariable("GHOSTCUT_UPDATE_FEED_URL").trimmed().isEmpty() &&
+                               url.toString() == kDefaultFeedUrl;
+    fetchUrl(url, userInitiated, allowFallback);
 }
 
 bool Updates::openDownload() const {
@@ -338,11 +382,19 @@ bool Updates::openReleases() const {
     return QDesktopServices::openUrl(QUrl(releasesPage()));
 }
 
+void Updates::skipAvailable() {
+    if (latestVersion.isEmpty()) return;
+    skipped = latestVersion;
+    if (!settingsPath().isEmpty()) {
+        QSettings(settingsPath(), QSettings::IniFormat).setValue(QStringLiteral("skippedVersion"), skipped);
+    }
+    emit changed();
+}
+
 void Updates::scheduleAutomatic() {
-    if (!workspace || !workspace->autoCheckUpdates() || QStandardPaths::isTestModeEnabled()) return;
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
-    if (checkedAt > 0 && now - checkedAt < kAutoCheckIntervalSecs) return;
-    QTimer::singleShot(8000, this, [this] {
-        if (workspace && workspace->autoCheckUpdates() && !checking()) check(false);
+    if (QStandardPaths::isTestModeEnabled()) return;
+    // Always check in the background shortly after launch; silent unless a newer version exists.
+    QTimer::singleShot(2500, this, [this] {
+        if (!checking()) check(false);
     });
 }

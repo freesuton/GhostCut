@@ -325,15 +325,8 @@ Dialog {
                     Rectangle {Layout.fillWidth:true;height:1;color:uiTheme.outline}
                     RowLayout {
                         Layout.fillWidth:true
-                        Caption {text:"Check for updates automatically";Layout.fillWidth:true}
-                        Switch {
-                            id:autoUpdateSwitch;objectName:"autoCheckUpdatesToggle"
-                            checked:workspace.autoCheckUpdates;onClicked:workspace.autoCheckUpdates=checked
-                            indicator:Rectangle {
-                                width:34;height:20;radius:10;color:autoUpdateSwitch.checked?uiTheme.accent:uiTheme.control
-                                Rectangle {x:autoUpdateSwitch.checked?16:2;y:2;width:16;height:16;color:"white";radius:8}
-                            }
-                        }
+                        Caption {text:"Automatic checks";color:uiTheme.textDim;Layout.fillWidth:true}
+                        Caption {objectName:"autoCheckUpdatesLabel";text:"Every launch"}
                     }
                     RowLayout {
                         spacing:8

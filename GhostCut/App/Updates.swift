@@ -18,24 +18,33 @@ final class Updates: ObservableObject {
     private var active: Bool { !CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") } }
 
     /// Started a moment after launch, so a first-run prompt never holds up the editor window.
+    /// Always checks for updates in the background on every launch.
     func start() {
         guard active, updater == nil else { return }
         let u = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: delegate)
         driver.updater = u
         do { try u.start() } catch { NSLog("Sparkle didn't start: \(error)"); return }
+        u.automaticallyChecksForUpdates = true
         updater = u
         u.publisher(for: \.canCheckForUpdates).receive(on: RunLoop.main).assign(to: &$canCheck)
         #if DEBUG
         // Trying an update against a local feed: check straight away.
-        if UserDefaults.standard.string(forKey: "UpdateFeedURL") != nil { u.checkForUpdates() }
+        if UserDefaults.standard.string(forKey: "UpdateFeedURL") != nil {
+            u.checkForUpdates()
+            return
+        }
         #endif
+        u.checkForUpdatesInBackground()
     }
 
     func check() { updater?.checkForUpdates() }
 
     var automatic: Bool {
-        get { updater?.automaticallyChecksForUpdates ?? false }
-        set { objectWillChange.send(); updater?.automaticallyChecksForUpdates = newValue }
+        get { true }
+        set {
+            objectWillChange.send()
+            updater?.automaticallyChecksForUpdates = true
+        }
     }
 
     var lastCheck: Date? { updater?.lastUpdateCheckDate }

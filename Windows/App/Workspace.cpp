@@ -84,7 +84,7 @@ void Workspace::restore() {
     auto session=QJsonDocument::fromJson(file.readAll()).object();
     xmlExport=session["fcpxmlExport"].toBool();
     automatic=session["autosave"].toBool(true);list=session["list"].toBool();simple=session["simple"].toBool();
-    autoUpdates=session["autoCheckUpdates"].toBool(true);
+    autoUpdates=true;
     page=session["settingsPage"].toString();
     fromSkimmer=session["fromSkimmer"].toBool(true);
     overrides=session["shortcuts"].toObject().toVariantMap();
@@ -144,7 +144,7 @@ void Workspace::settingsChanged() {emit preferencesChanged();remember();}
 void Workspace::setTheme(QString v) {appearance=v;settingsChanged();}
 void Workspace::setListView(bool v) {list=v;settingsChanged();}
 void Workspace::setSimpleTime(bool v) {simple=v;settingsChanged();}
-void Workspace::setAutoCheckUpdates(bool v) {autoUpdates=v;settingsChanged();}
+void Workspace::setAutoCheckUpdates(bool) {autoUpdates=true;settingsChanged();}
 void Workspace::setAutosave(bool v) {
     automatic=v; settingsChanged();
     for (auto& t:pages) if (t.dirty) t.delay->start(2000);

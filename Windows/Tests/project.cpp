@@ -484,9 +484,31 @@ int main(int argc,char** argv) {
             Workspace uw(updateHome);
             CHECK(uw.autoCheckUpdates());
             uw.setAutoCheckUpdates(false);
-            uw.updates()->check(true);
+            CHECK(uw.autoCheckUpdates());
+            int prompts=0;
+            QObject::connect(uw.updates(),&Updates::promptUpdate,[&]{++prompts;});
+            uw.updates()->check(false);
             CHECK(uw.updates()->status()=="available" && uw.updates()->availableVersion()=="1.2.0");
             CHECK(uw.updates()->lastChecked()!="Never");
+            CHECK(prompts==1);
+            // Skipping a version suppresses future background prompts for that same version,
+            // while an explicit user check still prompts and clears the skip.
+            uw.updates()->skipAvailable();
+            CHECK(uw.updates()->skippedVersion()=="1.2.0");
+            uw.updates()->check(false);
+            CHECK(prompts==1);
+            uw.updates()->check(true);
+            CHECK(prompts==2 && uw.updates()->skippedVersion().isEmpty());
+            uw.updates()->skipAvailable();
+        }
+        {
+            // Skipped version persists across restarts; a newer version still prompts in background.
+            Workspace uwSkip(updateHome);
+            CHECK(uwSkip.updates()->skippedVersion()=="1.2.0");
+            int prompts=0;
+            QObject::connect(uwSkip.updates(),&Updates::promptUpdate,[&]{++prompts;});
+            uwSkip.updates()->check(false);
+            CHECK(prompts==0);
         }
         {
             QFile f(feedFile); CHECK(f.open(QIODevice::WriteOnly|QIODevice::Truncate));
@@ -495,7 +517,7 @@ int main(int argc,char** argv) {
         {
             Workspace uw2(updateHome);
             uw2.restore();
-            CHECK(!uw2.autoCheckUpdates());
+            CHECK(uw2.autoCheckUpdates());
             CHECK(uw2.updates()->lastChecked()!="Never");
             uw2.updates()->check(true);
             CHECK(uw2.updates()->status()=="up_to_date" && !uw2.updates()->hasUpdate());
