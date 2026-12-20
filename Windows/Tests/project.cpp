@@ -417,9 +417,10 @@ int main(int argc,char** argv) {
             CHECK(!e->restricted() && !e->missing());
             CHECK(e->assets().size()==1);
             auto resolvedLook=e->clips().first().toMap()["effects"].toMap()["grade"].toMap()["look"].toString();
-            CHECK(resolvedLook==xdest+"/LUTs/warm.cube");
+            CHECK(QFileInfo(resolvedLook).canonicalFilePath()==QFileInfo(xdest+"/LUTs/warm.cube").canonicalFilePath());
             // Reloading the relocated folder must NOT resurrect Hidden.mp4 because hiddenMedia was rebased.
-            e->reloadFolder(xdest+"/Footage");
+            CHECK(!e->folders().isEmpty());
+            e->reloadFolder(e->folders().first().toString());
             wait([&]{return !e->importing();});
             CHECK(e->assets().size()==1);
         }

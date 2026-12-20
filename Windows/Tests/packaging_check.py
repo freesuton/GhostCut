@@ -78,4 +78,11 @@ for field in ("DisplayName", "DisplayVersion", "Publisher", "InstallLocation", "
 for component in ("Qt 6.8.3", "FFmpeg", "whisper.cpp", "OpenCV", "BandIt", "ONNX Runtime", "CLIP", "YuNet"):
     assert component in notice, f"NOTICE.txt missing attribution for {component}"
 
-print(f"Packaging, signing hooks, installer manifest, and version {version} verified.")
+# Windows update feed must exist and be valid Sparkle RSS XML.
+import xml.etree.ElementTree as ET
+appcast = root / "windows-appcast.xml"
+assert appcast.is_file(), "Missing windows-appcast.xml at repository root"
+rss = ET.fromstring(appcast.read_text(encoding="utf-8"))
+assert rss.tag == "rss" and rss.find("channel") is not None, "Invalid windows-appcast.xml structure"
+
+print(f"Packaging, signing hooks, installer manifest, update feed, and version {version} verified.")
