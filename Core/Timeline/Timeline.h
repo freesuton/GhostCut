@@ -59,6 +59,9 @@ struct Clip {
     std::string separation;
     bool separationOn=true;
     double voiceAmount=-1; // Legacy amount-only isolation uses a dry/voice blend.
+    int reversedFromAsset=-1; // Legacy Mac pre-reversed copy pointing back to its original asset.
+    double reversedFromIn=0;
+    bool isReversed() const {return clock.reverse || reversedFromAsset>=0;}
     bool usesStem() const {return separationOn && !separation.empty() && voiceAmount!=0;}
     void clearSeparation() {separation.clear();separationOn=true;voiceAmount=-1;}
     double sourceAt(int delta,double rate) const;

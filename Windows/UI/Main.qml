@@ -27,9 +27,14 @@ ApplicationWindow {
     Component.onCompleted: workspace.agents.attachView(root)
     function agentView(name, fields) {
         if (name==="set_shortcut") {
-            if (!Object.keys(Mac.keys).includes(fields.action)) return {error:"Unknown shortcut action"}
-            settings.apply(fields.action,fields.shortcut)
-            if (settings.message) return {error:settings.message}
+            if (fields.action==="all" && fields.shortcut==="default") {
+                workspace.bind("","")
+                settings.recording="";settings.message=""
+            } else {
+                if (!Object.keys(Mac.keys).includes(fields.action)) return {error:"Unknown shortcut action"}
+                settings.apply(fields.action,fields.shortcut)
+                if (settings.message) return {error:settings.message}
+            }
         }
         if (name==="set_editor_view") {
             if (fields.source_time!==undefined && (fields.assetIndex??(fields.show_sequence?-1:root.assetIndex))<0)
@@ -407,6 +412,7 @@ ApplicationWindow {
         MenuSeparator {}
         MenuItem {text:"Import Media…      "+root.hint("importMedia");enabled:!editor.restricted;onTriggered:picker.open()}
         MenuItem {text:"Import Folder…";enabled:!editor.restricted;onTriggered:{root.locatingFolder="";findFolder.open()}}
+        MenuItem {text:"Export…      "+root.hint("export");enabled:!editor.restricted && !editor.transcribing && editor.duration>0 && !editor.exporting;onTriggered:root.chooseOutput()}
         MenuSeparator {}
         MenuItem {text:"Settings…                 Ctrl+,";onTriggered:settings.open()}
     }
@@ -456,24 +462,75 @@ ApplicationWindow {
     }
     Menu {
         id:editMenu
-        MenuItem {text:"Undo      "+root.hint("undo");onTriggered:root.command("Undo")}
-        MenuItem {text:"Redo      "+root.hint("redo");onTriggered:root.command("Redo")}
+        MenuItem {text:"Undo      "+root.hint("undo");enabled:editor.canUndo;onTriggered:root.command("Undo")}
+        MenuItem {text:"Redo      "+root.hint("redo");enabled:editor.canRedo;onTriggered:root.command("Redo")}
         MenuSeparator {}
         MenuItem {text:"Cut      Ctrl+X";enabled:editor.selected>0;onTriggered:workspace.copyClips(true)}
         MenuItem {text:"Copy      Ctrl+C";enabled:editor.selected>0;onTriggered:workspace.copyClips(false)}
         MenuItem {text:"Paste      Ctrl+V";onTriggered:root.paste()}
         MenuItem {text:"Duplicate      "+root.hint("duplicate");enabled:editor.selected>0;onTriggered:editor.duplicate()}
+    }
+    Menu {
+        id:clipMenu;objectName:"clipMenu"
+        readonly property var chosen:editor.clips.filter(c=>c.selected)
+        readonly property var visual:chosen.find(c=>c.track>0)
+        readonly property var timed:chosen.find(c=>c.timed)
+        MenuItem {text:"Split at Playhead      "+root.hint("split");onTriggered:root.command("Split")}
+        MenuItem {text:"Group Clips      "+root.hint("groupClips");enabled:editor.canGroup;onTriggered:root.command("Group")}
+        MenuItem {text:"Ungroup Clips      "+root.hint("ungroupClips");enabled:clipMenu.chosen.some(c=>c.grouped);onTriggered:root.command("Ungroup")}
+        MenuItem {text:"Add Dissolve      "+root.hint("addDissolve");enabled:editor.canAddDissolve;onTriggered:editor.addDissolve(root.frame)}
+        MenuItem {text:"Even Out Audio Levels";enabled:editor.clips.some(c=>c.track<0);onTriggered:editor.evenOutLevels()}
+        MenuItem {text:"Detach Audio      "+root.hint("detachAudio");enabled:clipMenu.chosen.some(c=>c.linked);onTriggered:root.command("Detach audio")}
+        MenuItem {text:"Duplicate      "+root.hint("duplicate");enabled:editor.selected>0;onTriggered:editor.duplicate()}
+        MenuItem {
+            text:"Freeze Frame      "+root.hint("freezeFrame")
+            enabled:!!clipMenu.visual?.timed && root.frame>=clipMenu.visual.start && root.frame<clipMenu.visual.start+clipMenu.visual.length
+            onTriggered:editor.freezeFrame(root.frame)
+        }
+        MenuItem {text:"Reverse      "+root.hint("reverse");enabled:!!clipMenu.timed;onTriggered:editor.timing(1,true,false,[])}
         MenuSeparator {}
+        MenuItem {text:"Copy Properties      "+root.hint("copyProperties");enabled:new Set(clipMenu.chosen.map(c=>c.linkId||c.id)).size===1;onTriggered:editor.properties("copy")}
+        MenuItem {text:"Paste Properties      "+root.hint("pasteProperties");enabled:editor.selected>0 && editor.copiedProperties;onTriggered:editor.properties("paste")}
+        MenuItem {text:"Copy Grade      "+root.hint("copyGrade");enabled:editor.effectOptions.copyGrade;onTriggered:editor.properties("copyGrade")}
+        MenuItem {text:"Paste Grade      "+root.hint("pasteGrade");enabled:editor.effectOptions.pasteGrade;onTriggered:editor.properties("pasteGrade")}
+        MenuSeparator {}
+        MenuItem {text:"Reveal in Media      "+root.hint("revealInMedia");enabled:clipMenu.chosen.some(c=>!c.isTitle && !c.solid);onTriggered:root.revealSelected()}
+        MenuSeparator {}
+        MenuItem {text:"Delete      "+root.hint("delete");enabled:editor.selected>0 || !!root.caption;onTriggered:root.command("Delete")}
+        MenuItem {text:"Ripple Delete      "+root.hint("rippleDelete");enabled:editor.selected>0;onTriggered:root.command("Ripple delete")}
         MenuItem {text:"Ripple Trim Start to Playhead      "+root.hint("rippleTrimStart");onTriggered:root.ripple(true)}
         MenuItem {text:"Ripple Trim End to Playhead      "+root.hint("rippleTrimEnd");onTriggered:root.ripple(false)}
+        MenuItem {text:"Close All Gaps";enabled:editor.clips.length>0;onTriggered:editor.closeGaps(0,-1,true)}
         MenuSeparator {}
-        MenuItem {text:"Add Solid";onTriggered:editor.addSolid(root.frame)}
         MenuItem {text:"Add Text      "+root.hint("addText");onTriggered:root.addText()}
+        MenuItem {text:"Add Solid";onTriggered:editor.addSolid(root.frame)}
         MenuItem {text:root.captionLabel;enabled:editor.transcribing||editor.canCaption;onTriggered:root.captionAction()}
+        MenuSeparator {}
+        MenuItem {text:"Add Video Track";onTriggered:editor.trackAction(1,"Add")}
+        MenuItem {text:"Add Audio Track";onTriggered:editor.trackAction(-1,"Add")}
+    }
+    Menu {
+        id:markMenu;objectName:"markMenu"
+        MenuItem {text:"Add Marker      "+root.hint("addMarker");onTriggered:timeline.addMarker()}
+        MenuItem {text:"Clear All Markers";enabled:editor.markers.length>0;onTriggered:editor.clearMarkers()}
         MenuSeparator {}
         MenuItem {text:"Set In      "+root.hint("setIn");onTriggered:editor.range(root.frame,true)}
         MenuItem {text:"Set Out      "+root.hint("setOut");onTriggered:editor.range(root.frame,false)}
-        MenuItem {text:"Clear In and Out      "+root.hint("clearInOut");onTriggered:editor.range(-1,false)}
+        MenuItem {text:"Clear In and Out      "+root.hint("clearInOut");enabled:editor.rangeIn>=0 || editor.rangeOut>=0;onTriggered:editor.range(-1,false)}
+    }
+    Menu {
+        id:viewMenu;objectName:"viewMenu"
+        MenuItem {text:"Zoom In      "+root.hint("zoomIn");onTriggered:timeline.zoomBy(1.5)}
+        MenuItem {text:"Zoom Out      "+root.hint("zoomOut");onTriggered:timeline.zoomBy(1/1.5)}
+        MenuItem {text:"Zoom to Fit      "+root.hint("zoomToFit");onTriggered:timeline.fit()}
+        MenuSeparator {}
+        MenuItem {text:"Filmstrips";checkable:true;checked:root.strip;onTriggered:root.strip=!root.strip}
+        MenuItem {text:"Snapping      "+root.hint("snapping");checkable:true;checked:root.snap;onTriggered:root.snap=!root.snap}
+        MenuItem {text:"Sticky Edges      "+root.hint("sticky");checkable:true;checked:root.sticky;onTriggered:root.sticky=!root.sticky}
+        MenuItem {text:"Skimming      "+root.hint("skimming");checkable:true;checked:root.skim;onTriggered:root.skim=!root.skim}
+        MenuItem {text:"Audio Scrubbing      "+root.hint("audioScrubbing");checkable:true;checked:root.audioScrub;onTriggered:root.audioScrub=!root.audioScrub}
+        MenuSeparator {}
+        MenuItem {text:"Full Screen Viewer      "+root.hint("fullScreenViewer");onTriggered:root.toggleFull()}
     }
     function checkMatch() {if(editor.pendingMatch>=0 && !matchBox.visible) matchBox.open()}
     Dialog {
@@ -565,8 +622,13 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+X";enabled:root.keysEnabled;onActivated:workspace.copyClips(true)}
     Shortcut {sequence:"Ctrl+V";enabled:root.keysEnabled;onActivated:root.paste()}
     Key {action:"duplicate";onActivated:editor.duplicate()}
+    Key {action:"addDissolve";onActivated:editor.addDissolve(root.frame)}
+    Key {action:"freezeFrame";onActivated:editor.freezeFrame(root.frame)}
+    Key {action:"reverse";onActivated:editor.timing(1,true,false,[])}
     Key {action:"copyProperties";onActivated:editor.properties("copy")}
     Key {action:"pasteProperties";onActivated:editor.properties("paste")}
+    Key {action:"copyGrade";onActivated:editor.properties("copyGrade")}
+    Key {action:"pasteGrade";onActivated:editor.properties("pasteGrade")}
     Key {action:"setIn";onActivated:editor.range(root.frame,true)}
     Key {action:"setOut";onActivated:editor.range(root.frame,false)}
     Key {action:"clearInOut";onActivated:editor.range(-1,false)}
@@ -621,7 +683,10 @@ ApplicationWindow {
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:14;anchors.rightMargin:14;spacing:10
                 Tool {text:"File";objectName:"fileMenu";flatStyle:true;onClicked:fileMenu.popup()}
-                Tool {text:"Edit";flatStyle:true;enabled:!editor.restricted;onClicked:editMenu.popup()}
+                Tool {text:"Edit";objectName:"editMenuButton";flatStyle:true;enabled:!editor.restricted;onClicked:editMenu.popup()}
+                Tool {text:"Clip";objectName:"clipMenuButton";flatStyle:true;enabled:!editor.restricted;onClicked:clipMenu.popup()}
+                Tool {text:"Mark";objectName:"markMenuButton";flatStyle:true;enabled:!editor.restricted;onClicked:markMenu.popup()}
+                Tool {text:"View";objectName:"viewMenuButton";flatStyle:true;onClicked:viewMenu.popup()}
                 TabStrip {Layout.fillWidth:true; Layout.minimumWidth:180}
                 Tool {
                     visible:editor.missing>0;text:editor.missing+" missing · Locate…"

@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <algorithm>
 
@@ -26,6 +27,21 @@ QString media::tool(QString name) {
 #else
     return QStandardPaths::findExecutable(name);
 #endif
+}
+
+std::optional<double> media::meanLevelDB(const QString& path,double startSec,double durationSec) {
+    if (durationSec<=0.01 || !QFileInfo::exists(path)) return std::nullopt;
+    QProcess p;
+    p.start(tool("ffmpeg"),{"-nostdin","-hide_banner","-protocol_whitelist","file",
+        "-ss",QString::number(std::max(0.,startSec),'f',6),"-t",QString::number(durationSec,'f',6),
+        "-i",path,"-map","0:a:0","-af","volumedetect","-f","null","-"});
+    if (!p.waitForFinished(15000) || p.exitCode()) return std::nullopt;
+    const auto err=QString::fromUtf8(p.readAllStandardError());
+    static const QRegularExpression rx(R"(mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB)");
+    const auto m=rx.match(err);
+    if (!m.hasMatch()) return std::nullopt;
+    const double db=m.captured(1).toDouble();
+    return std::isfinite(db) && db>-80. ? std::optional<double>(db) : std::nullopt;
 }
 
 Asset media::probe(const QString& path, const QByteArray& json) {

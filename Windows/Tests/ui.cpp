@@ -105,9 +105,12 @@ int main(int argc,char**argv) {
     socket.write(R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"set_shortcut","arguments":{"action":"split","shortcut":"F8"}}}
 )");
     CHECK(QTest::qWaitFor([&]{return workspace.shortcuts().value("split").toStringList()==QStringList{"F8"};},2000));
-    socket.write(R"({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_shortcut","arguments":{"action":"split","shortcut":"default"}}}
+    socket.write(R"({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"set_shortcut","arguments":{"action":"addDissolve","shortcut":"F9"}}}
 )");
-    CHECK(QTest::qWaitFor([&]{return !workspace.shortcuts().contains("split");},2000));
+    CHECK(QTest::qWaitFor([&]{return workspace.shortcuts().value("addDissolve").toStringList()==QStringList{"F9"};},2000));
+    socket.write(R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"set_shortcut","arguments":{"action":"all","shortcut":"default"}}}
+)");
+    CHECK(QTest::qWaitFor([&]{return workspace.shortcuts().isEmpty();},2000));
     socket.write(R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"set_editor_view","arguments":{"zoom":100,"snap":true}}}
 )");
     CHECK(QTest::qWaitFor([&]{return window->property("zoom").toInt()==100;},2000));
@@ -121,6 +124,7 @@ int main(int argc,char**argv) {
     CHECK(find("timelineToolbar")->height()==44 && editor.tracks().size()==4);
     CHECK(!window->property("skim").toBool() && window->property("snap").toBool());
     CHECK(find("modeStrip") && find("modeSnap") && find("modeSticky") && find("modeSkim") && find("modeAudio"));
+    CHECK(find("clipMenuButton") && find("markMenuButton") && find("viewMenuButton"));
     editor.importFiles({QUrl::fromLocalFile(input)});
     CHECK(QTest::qWaitFor([&]{return editor.assets().size()==1;},5000));
     QTest::qWait(120);
@@ -247,6 +251,9 @@ int main(int argc,char**argv) {
     auto* settings=window->findChild<QObject*>("settingsPanel");
     CHECK(settings && settings->property("visible").toBool());
     if (argc==2) CHECK(window->grabWindow().save(QString::fromLocal8Bit(argv[1])+".settings.png"));
+    workspace.setSettingsPage("magic");
+    QTest::qWait(120);
+    CHECK(find("settingsTab_magic") && find("settingsMagicPage") && find("settingsMagicPage")->isVisible());
     workspace.setSettingsPage("general");
     workspace.setTheme("dark");
     QTest::qWait(200);

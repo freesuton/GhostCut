@@ -41,11 +41,11 @@ QJsonArray AgentHub::controlDefinitions() {
     tool("workspace_action","New/open/select/close project tabs, save a new copy, or manage the recent list. Refresh get_project after switching.",
         {{"action",choice({"new","open","select","close","close_others","save_as","clear_recent","quit"})},{"tab",number(0,10000,true)},{"path",str}},{"action"});
     tool("set_preferences","Change the editor's General preferences.",{{"theme",choice({"auto","dark","grey","amber","light"})},
-        {"autosave",flag},{"list_view",flag},{"simple_time",flag},{"play_from_skimmer",flag},{"fcpxml_enabled",flag},{"settings_page",choice({"general","shortcuts"})}});
+        {"autosave",flag},{"list_view",flag},{"simple_time",flag},{"play_from_skimmer",flag},{"fcpxml_enabled",flag},{"settings_page",choice({"general","shortcuts","magic"})}});
     tool("select_clips","Select by project clip IDs. Empty clears selection. within_group picks members independently.",
         {{"clip_ids",Obj{{"type","array"},{"items",str},{"uniqueItems",true}}},{"within_group",flag}},{"clip_ids"});
     tool("selection_action","Apply to the current selection. Clip cut/copy/paste work across project tabs. Times are sequence seconds.",
-        {{"action",choice({"group","ungroup","link","unlink","copy","cut","paste","copy_properties","paste_properties","copy_grade","paste_grade","reset_properties","remove_effects","remove_fades","ripple_head","ripple_tail","load_lut"})},
+        {{"action",choice({"group","ungroup","link","unlink","copy","cut","paste","copy_properties","paste_properties","copy_grade","paste_grade","reset_properties","remove_effects","remove_fades","ripple_head","ripple_tail","load_lut","add_dissolve","even_out_levels"})},
          {"time",sec},{"path",str}},{"action"});
     tool("effect_section","Add, remove, reset, copy or paste an inspector effect on the selection.",{{"section",choice({"grade","hueSaturation","levels","mask","greenScreen","dropShadow","eq"})},
          {"action",choice({"add","remove","reset","copy","paste"})}},{"section","action"});
@@ -67,7 +67,7 @@ QJsonArray AgentHub::controlDefinitions() {
          {"scale",number(.00001,10000)},{"rows",number(0,400)},{"left",number(0,1e9)},{"top",number(0,1e9)},{"folder",str},{"query",str},
          {"navigate",choice({"previous_edit","next_edit","previous_frame","next_frame","start","end","reveal_selected"})},
          {"panel",choice({"settings","magic","export"})},{"loop",flag},{"snap",flag},{"strip",flag},{"sticky",flag},{"skim",flag},{"audio",flag},{"blade",flag}});
-    tool("set_shortcut","Change a keyboard binding by action ID from get_editor_view. Use default to restore, or an empty shortcut to remove.",
+    tool("set_shortcut","Change a keyboard binding by action ID from get_editor_view. Use default to restore, action all with default to restore all, or an empty shortcut to remove.",
         {{"action",str},{"shortcut",str}},{"action","shortcut"});
     return out;
 }
@@ -202,6 +202,11 @@ QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
         return project();
     }
     if (name=="track_action") {
+        if (action=="close_all_gaps" && args["track"].toString()=="all") {
+            if (!e.timeline.closeGaps(0,-1,true)) throw QString("No applicable track edit.");
+            e.edit();
+            return project();
+        }
         int lane=laneOf(args["track"].toString(),state);
         if (state.locked(lane)) throw QString("Track is locked.");
         if (action=="duck") {
@@ -227,9 +232,14 @@ QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
             if (workspace->pasteClips(at)<0) throw QString("No clips to paste at this time.");
         } else if (action=="ripple_head" || action=="ripple_tail") {
             if (e.ripple(at,action=="ripple_head")<0) throw QString("Cannot ripple trim at this time.");
+        } else if (action=="even_out_levels") {
+            e.evenOutLevels();
         } else {
             if (!e.selected()) throw QString("Select clips first.");
-            if (action=="group" || action=="ungroup" || action=="link" || action=="unlink") {
+            if (action=="add_dissolve") {
+                if (!e.canAddDissolve()) throw QString("Select clips next to a video edit to add a dissolve.");
+                e.addDissolve(at);
+            } else if (action=="group" || action=="ungroup" || action=="link" || action=="unlink") {
                 bool ok=(action=="group" || action=="ungroup")?e.timeline.group(action=="group"):e.timeline.link(action=="link");
                 if (!ok) throw QString("Selection cannot be grouped or linked this way.");
                 e.edit(false);

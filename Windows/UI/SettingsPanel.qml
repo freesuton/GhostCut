@@ -20,11 +20,12 @@ Dialog {
             Tool {required property int index;required property string modelData;text:modelData;checked:(index===1)===parent.second;onClicked:parent.pick(index===1)}
         }
     }
-    property bool general:(workspace.settingsPage||Mac.defaultSettings)==="general"
+    readonly property string page:["general","shortcuts","magic"].includes(workspace.settingsPage)?workspace.settingsPage:Mac.defaultSettings
     property string recording:""
     property string message:""
+    property string magicMessage:""
     property string editing:""
-    onClosed:{recording="";message=""}
+    onClosed:{recording="";message="";magicMessage=""}
     function start(action) {recording=action;message="";capture.forceActiveFocus()}
     function apply(action, combo) {
         const chosen=combo==="default"?Mac.keys[action].defaults:[combo]
@@ -51,19 +52,20 @@ Dialog {
             Row {
                 anchors.centerIn:parent;spacing:2
                 Repeater {
-                    model:["General","Shortcuts"]
+                    model:[{key:"general",label:"General",icon:"⚙"},{key:"shortcuts",label:"Shortcuts",icon:"⌨"},{key:"magic",label:"Magic",icon:"✧"}]
                     Rectangle {
-                        id:tab;required property int index;required property string modelData
+                        id:tab;required property int index;required property var modelData
+                        objectName:"settingsTab_"+modelData.key
                         width:90;height:56;radius:8
-                        color:(index===0)===settings.general?uiTheme.well:over.containsMouse?uiTheme.raised:"transparent"
+                        color:modelData.key===settings.page?uiTheme.well:over.containsMouse?uiTheme.raised:"transparent"
                         Column {
                             anchors.centerIn:parent;spacing:1
-                            Caption {text:tab.index===0?"⚙":"⌨";font.pixelSize:20;anchors.horizontalCenter:parent.horizontalCenter}
-                            Caption {text:tab.modelData;anchors.horizontalCenter:parent.horizontalCenter}
+                            Caption {text:tab.modelData.icon;font.pixelSize:20;anchors.horizontalCenter:parent.horizontalCenter}
+                            Caption {text:tab.modelData.label;anchors.horizontalCenter:parent.horizontalCenter}
                         }
                         MouseArea {
                             id:over;anchors.fill:parent;hoverEnabled:true
-                            onClicked:{settings.recording="";settings.message="";workspace.settingsPage=tab.modelData.toLowerCase()}
+                            onClicked:{settings.recording="";settings.message="";settings.magicMessage="";workspace.settingsPage=tab.modelData.key}
                         }
                     }
                 }
@@ -72,7 +74,7 @@ Dialog {
         }
         Rectangle {Layout.fillWidth:true;height:1;color:uiTheme.outline}
         ColumnLayout {
-            visible:!settings.general;Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:24;spacing:12
+            visible:settings.page==="shortcuts";Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:24;spacing:12
             Caption {text:"Shortcuts";font.pixelSize:19;font.bold:true}
             TextField {
                 id:search;Layout.fillWidth:true;placeholderText:"Search";color:uiTheme.text;placeholderTextColor:uiTheme.textDim
@@ -128,7 +130,7 @@ Dialog {
             }
         }
         ColumnLayout {
-            visible:settings.general;Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:24;spacing:14
+            visible:settings.page==="general";Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:24;spacing:14
             Caption {text:"General";font.pixelSize:19;font.bold:true}
             Section {text:"THEME"}
             RowLayout {
@@ -222,6 +224,62 @@ Dialog {
                 }
             }
             Item {Layout.fillHeight:true}
+        }
+        ColumnLayout {
+            visible:settings.page==="magic";Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:24;spacing:12
+            objectName:"settingsMagicPage"
+            Caption {text:"Magic";font.pixelSize:19;font.bold:true}
+            Caption {
+                Layout.fillWidth:true;wrapMode:Text.Wrap;color:uiTheme.textDim;font.pixelSize:12
+                text:"Connect AI apps to GhostCut over local MCP. GhostCut stores no model API keys."
+            }
+            Section {text:"AI APPS"}
+            ListView {
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:8
+                model:workspace.agents.clients
+                ScrollBar.vertical:ScrollBar {}
+                delegate:Rectangle {
+                    id:agentRow;required property var modelData
+                    width:ListView.view.width-10;height:66;radius:8;color:uiTheme.field;border.color:uiTheme.outline
+                    RowLayout {
+                        anchors.fill:parent;anchors.margins:12;spacing:10
+                        Rectangle {
+                            width:10;height:10;radius:5
+                            color:agentRow.modelData.count>0?agentRow.modelData.color:agentRow.modelData.enabled?uiTheme.accent:uiTheme.textFaint
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth:true;spacing:2
+                            Caption {text:agentRow.modelData.name;font.weight:Font.DemiBold}
+                            Caption {
+                                Layout.fillWidth:true;elide:Text.ElideMiddle;font.pixelSize:11;color:uiTheme.textDim
+                                text:agentRow.modelData.count>0?("Connected ("+agentRow.modelData.count+")"):
+                                     agentRow.modelData.enabled?"Waiting for connection · "+workspace.magic.path(agentRow.modelData.key):
+                                     "Not connected"
+                            }
+                        }
+                        Tool {
+                            visible:agentRow.modelData.enabled;flatStyle:true;text:"Copy"
+                            onClicked:{
+                                magicConfigCopy.text=workspace.agents.config(agentRow.modelData.key)
+                                magicConfigCopy.selectAll();magicConfigCopy.copy();magicConfigCopy.clear()
+                                settings.magicMessage="Copied "+agentRow.modelData.name+" MCP config."
+                            }
+                        }
+                        Tool {
+                            objectName:"settingsAgent_"+agentRow.modelData.key
+                            primary:!agentRow.modelData.enabled
+                            text:agentRow.modelData.enabled?"Disconnect":"Connect"
+                            onClicked:settings.magicMessage=workspace.magic.setup(agentRow.modelData.key,!agentRow.modelData.enabled)||
+                                (agentRow.modelData.enabled?"Disconnected "+agentRow.modelData.name+".":"Connected "+agentRow.modelData.name+".")
+                        }
+                    }
+                }
+            }
+            TextEdit {id:magicConfigCopy;visible:false}
+            Caption {
+                visible:!!settings.magicMessage;Layout.fillWidth:true;wrapMode:Text.Wrap
+                font.pixelSize:11;color:uiTheme.textDim;text:settings.magicMessage
+            }
         }
     }
 }

@@ -242,6 +242,7 @@ void Editor::removeMedia(int index,QString folder) {
     for (int i=0;i<library.size();++i)
         if (i==index || (!folder.isEmpty() && inside(folder,library[i].path))) state.removedAssets.insert(i);
     std::erase_if(state.clips,[&](auto& c){
+        if (state.removedAssets.contains(c.reversedFromAsset)) {c.reversedFromAsset=-1;c.reversedFromIn=0;}
         if (!state.removedAssets.contains(c.asset)) return false;
         state.selected.erase(c.id);
         return true;

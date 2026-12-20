@@ -18,14 +18,14 @@
 | 3.1 时间轴与序列 | UI/TimelinePanel、TimelineCanvas、InspectorView、ExportSheet，Model/EditorModel、Project，App/Shortcuts | 缩放滚动、轨道名、剪贴板、波纹裁剪、入出点、范围导出、帧率 | 已接入基础剪辑子集，待 Windows 实机对照 |
 | 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 4.0–4.5 已接入测试版，GPU 编码、HDR 显示和实际导入仍待实机对照 |
 | 5 防抖和音频分离 | Engine/Stabilization、AudioSeparation，UI/InspectorView、TimelineCanvas | 三种模式、分析与取消、剪裁重分析、缓存、仅人声或背景、还原、右键菜单 | 0.5.0 开发版已接入，待 Windows 实机验证 |
-| 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.5 提供 50 个 Mac 同名工具及 15 个编辑器工具，效果和客户端行为待实机比对 |
+| 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.6 提供 50 个 Mac 同名工具及 15 个编辑器工具，新增 Settings > Magic 与快捷全部还原，效果和客户端行为待实机比对 |
 | 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.7.0 已开始自动验收，Windows 实机及安装流程待验证 |
 
 ## 自动检查
 
 在 Windows 构建中执行 CTest。Mac 的 UI、模型和快捷键变更也触发 Windows 工作流。
 
-- `mac_reference` 从 Swift 读取四套配色、标签页和面板尺寸、画幅预设、工具栏顺序、插入阈值和已接入的 45 项快捷键默认值，并检查其中 20 项动作映射。Mac 更新时先审查变化，再执行 `python Windows/Tests/mac_reference.py --write`，核对差异后重跑测试。
+- `mac_reference` 从 Swift 读取四套配色、标签页和面板尺寸、画幅预设、工具栏顺序、插入阈值和全部 51 项 Mac 快捷键默认值，并检查 25 项动作映射。Mac 更新时先审查变化，再执行 `python Windows/Tests/mac_reference.py --write`，核对差异后重跑测试。
 - `timeline` 验证初始轨道、占用时的放置、插入阈值、组合与联动、锁定、修剪、分割、波纹删除与裁剪、关闭间隙、删除轨道、帧率换算和撤销重做。
 - `window` 和 `gestures` 加载 Qt 编辑器，检查布局尺寸、素材预览、播放、拖放、修剪、标记区与时间尺分离、剪刀、缩放手柄、入出点、快捷键、检查器效果菜单和主预览与导出预览的帧时间戳。给 test_ui 传入 PNG 输出路径可记录测试画面。
 - `media` 用合成素材检查预览和导出的帧数、叠层区间、音频时序，选区导出的首尾帧和音频长度，以及竖屏序列中的视频淡入、隐藏和静音。
@@ -150,3 +150,11 @@
 - 简单时间线按约 8 秒分段，分界需对齐 48 kHz 音频采样点。倒放缩短分段以降低解码占用。保留转场两侧的素材和关联音频，字幕及自动压低音量等跨段效果沿用完整合成。
 - 测试用 17 秒、25 fps 的同步闪光与音频脉冲检查分段、倒放和 52 个音视频片段的实际导出。另测改动与撤销时的缓存命中、区间裁切、静音、取消、透视投影和 500 个切片的分段计划。
 - Windows 实机仍需对照 Mac 检查 4K 长片的首帧等待、丢帧、显存、临时磁盘、不同显卡编码回退及预览与导出画面。软件渲染测试和 x64 交叉编译无法验证显卡驱动表现。
+
+## Phase 7.5 · Dev 0.7.6
+
+- **全量快捷键与菜单对齐**：补齐剩余 5 项 Mac 快捷键（`Add Dissolve` `Ctrl+D`、`Freeze Frame` `Alt+F`、`Reverse` `Alt+R`、`Copy Grade` `Ctrl+Shift+C`、`Paste Grade` `Ctrl+Shift+V`），Windows 已接入全部 **51/51** 项 Mac 快捷键；顶栏补齐 `Clip`、`Mark`、`View` 菜单，检查器 `⋮` 菜单补齐 `Copy Grade` / `Paste Grade`。
+- **补齐剩余编辑器操作**：新增 `Add Dissolve`（按播放头最近选中切点添加叠化）、`Even Out Audio Levels`（基于 `volumedetect` 归一化至 `-20 dB`，支持单步撤销）、`Clear All Markers` 与跨轨道 `Close All Gaps`。
+- **消除 Mac 工程只读保护触发项**：原生支持 Mac 旧版 `reversedFrom` 倒放来源记录（读写保留、跨标签复制粘贴、再次倒放还原原始素材并支持撤销）；兼容显式 `null` 变换/转场字段、对象形式或含已删除素材 ID 的 `captionFixes` 及失效 `duckUnder` 轨道引用；仅对真正未知的未来变换字段、未知转场、无效防抖数据或同帧冲突标记保留保护模式。
+- **Settings 与 MCP 细节对齐**：设置窗口新增 **Magic** 分页（管理 5 个外部 AI 客户端连接与配置复制，无 Windows `Local`）；`set_preferences.settings_page` 支持 `"magic"`；`set_shortcut` 支持 `{"action":"all","shortcut":"default"}` 一键恢复全部默认快捷键；新增操作同步接入 `selection_action`（`add_dissolve`、`even_out_levels`）、`track_action`（`track="all"` 跨轨道 `close_all_gaps`）与 `delete_markers.all`。
+- **待实机验证**：Windows 11 真机菜单/快捷键/触控板与 Mac 逐像素对照、HDR 真实显示与调色一致性（Phase 7.6）、真实 Mac App 双向工程往返（Phase 7.7）以及 5 个真实 AI 客户端联调（Phase 7.8）。

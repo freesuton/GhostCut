@@ -1,4 +1,4 @@
-# Windows Dev 0.7.5 编辑器与 MCP
+# Windows Dev 0.7.6 编辑器与 MCP
 
 完整构建提供 50 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取活动工程、片段 ID、选区和当前版本。切换工程或其他人改动时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
 
@@ -70,15 +70,18 @@
 | Editor.loadLook | 从本地加载 3D LUT | selection_action.action=load_lut |
 | Editor.timing Editor.freezeFrame | 变速、速度曲线、倒放、定格 | set_speed set_speed_ramp reverse_clip freeze_frame |
 | Editor.transition | 片头与片尾转场 | set_transition.out |
+| Editor.addDissolve | 在播放头最近切点添加叠化 | selection_action.action=add_dissolve |
+| Editor.evenOutLevels | 均衡音频响度 | selection_action.action=even_out_levels |
 | Editor.effect | 调色、色轮、遮罩、色键、投影、均衡器、淡化曲线 | set_grade.shadows set_effects.drop_shadow set_effects.mask set_effects.green_screen set_effects.levels set_effects.hue_saturation set_effects.equalizer set_audio.fade_in_curve set_audio.fade_out_curve |
 | Editor.addSolid | 纯色层及颜色 | add_solid set_solid_color |
 | Editor.applyTransform Editor.layersAt | 画布变换、动画与当前可见图层 | set_transform inspect_timeline.time |
 | Editor.updateMarker | 标记创建、更改与删除 | set_marker delete_markers |
+| Editor.clearMarkers | 清除全部标记 | delete_markers.all |
 | Editor.cut | 在指定帧分割 | split_clip |
 | Editor.select Editor.pickWithin | 多选与组内选择 | select_clips.within_group |
 | Editor.drag | 移动、修剪、吸附、插入与拖动预览 | timeline_gesture.preview |
 | Editor.action | 编辑、编组、关联、删除和历史 | selection_action.action=group selection_action.action=ungroup selection_action.action=link selection_action.action=unlink delete_clips history |
-| Workspace.bind | 编辑快捷键与恢复单项默认值 | set_shortcut.action set_shortcut.shortcut |
+| Workspace.bind | 编辑快捷键、恢复单项或全部默认值 | set_shortcut.action set_shortcut.shortcut |
 | Workspace.copyClips Workspace.pasteClips | 跨标签页复制、剪切、粘贴 | selection_action.action=copy selection_action.action=cut selection_action.action=paste |
 | Workspace.newTab Workspace.select Workspace.open Workspace.openRecent | 新建、打开、选择工程及按最近记录打开路径 | workspace_action.action=new workspace_action.action=open workspace_action.action=select get_workspace |
 | Workspace.clearRecent | 清除最近项目 | workspace_action.action=clear_recent |
@@ -90,7 +93,9 @@
 | Key.new Key.open Key.closeTab Key.saveAs Key.previousTab Key.nextTab | 工程与标签页 | workspace_action |
 | Key.save | 保存 | save_project |
 | Key.duplicate | 复制片段 | duplicate_clip |
-| Key.copyProperties Key.pasteProperties Key.rippleTrimStart Key.rippleTrimEnd Key.groupClips Key.ungroupClips | 编辑选区 | selection_action |
+| Key.copyProperties Key.pasteProperties Key.copyGrade Key.pasteGrade Key.addDissolve Key.rippleTrimStart Key.rippleTrimEnd Key.groupClips Key.ungroupClips | 编辑选区 | selection_action |
+| Key.freezeFrame | 定格画面 | freeze_frame |
+| Key.reverse | 倒放 | reverse_clip |
 | Key.setIn Key.setOut Key.clearInOut | 编辑范围 | set_in_out.in set_in_out.out set_in_out.clear |
 | Key.revealInMedia Key.stepBack Key.stepForward Key.previousEdit Key.nextEdit Key.goToStart Key.goToEnd | 定位与浏览 | set_editor_view.navigate=reveal_selected set_editor_view.navigate=previous_frame set_editor_view.navigate=next_frame set_editor_view.navigate=previous_edit set_editor_view.navigate=next_edit set_editor_view.navigate=start set_editor_view.navigate=end |
 | Key.importMedia Key.export | 导入与导出 | import_media export |

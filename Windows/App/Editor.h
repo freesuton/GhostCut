@@ -28,6 +28,7 @@ class Editor final : public QObject {
     Q_PROPERTY(QVariantList markers READ markers NOTIFY changed)
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY changed)
     Q_PROPERTY(bool canGroup READ canGroup NOTIFY changed)
+    Q_PROPERTY(bool canAddDissolve READ canAddDissolve NOTIFY changed)
     Q_PROPERTY(int frameWidth READ frameWidth NOTIFY changed)
     Q_PROPERTY(int frameHeight READ frameHeight NOTIFY changed)
     Q_PROPERTY(int duration READ duration NOTIFY changed)
@@ -85,6 +86,10 @@ public:
     QVariantList markers() const;
     QVariantList tracks() const;
     bool canGroup() const {return timeline.canGroup();}
+    bool canAddDissolve() const;
+    Q_INVOKABLE void addDissolve(int frame);
+    Q_INVOKABLE void evenOutLevels();
+    Q_INVOKABLE void clearMarkers();
     int frameWidth() const {return timeline.state().width;}
     int frameHeight() const {return timeline.state().height;}
     int duration() const {return timeline.duration();}
@@ -131,6 +136,7 @@ public:
     bool hdr() const {return timeline.state().hdr;}
     Q_INVOKABLE void loadLook(QUrl url);
     Q_INVOKABLE void setHDR(bool enabled);
+    bool applyTiming(double speed,bool reverse,bool sticky,const std::vector<double>& ramp);
     Q_INVOKABLE void timing(double speed,bool reverse,bool sticky,QVariantList curve);
     Q_INVOKABLE void freezeFrame(int frame);
     Q_INVOKABLE void transition(int id,bool out,QString kind,double duration);

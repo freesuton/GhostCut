@@ -588,13 +588,17 @@ bool Timeline::insertCopies(std::vector<Clip> copies,int at,bool otherProject,in
         c.track=lanes[c.track];c.id=++serial;c.origin=c.id;c.start+=at;
         c.link=fresh(links,c.link); c.group=fresh(groups,c.group);
         s.removedAssets.erase(c.asset);
+        if (c.reversedFromAsset>=0) s.removedAssets.erase(c.reversedFromAsset);
         s.clips.push_back(c);s.selected.insert(c.id);
     }
     if (!makeRoom(s,0) || !commit(std::move(s))) return false;
     // The library uses stable indexes across undo. Assets brought in with this
     // paste should be hidden in every state preceding their first appearance.
     std::set<int> imported;
-    for (const auto& c:copies) if (c.asset>=firstNewAsset) imported.insert(c.asset);
+    for (const auto& c:copies) {
+        if (c.asset>=firstNewAsset) imported.insert(c.asset);
+        if (c.reversedFromAsset>=firstNewAsset) imported.insert(c.reversedFromAsset);
+    }
     for (auto& state:past) state.removedAssets.insert(imported.begin(),imported.end());
     return true;
 }
@@ -652,28 +656,37 @@ bool Timeline::hasGap(int lane,int frame) const {
 }
 
 bool Timeline::closeGaps(int lane,int frame,bool all) {
-    if (current.locked(lane) || (!all && !hasGap(lane,frame))) return false;
+    if (lane && (current.locked(lane) || (!all && !hasGap(lane,frame)))) return false;
+    if (!lane && !all) return false;
     auto s=current;
-    std::vector<Clip*> here;
-    for (auto& c:s.clips) if (c.track==lane) here.push_back(&c);
-    std::sort(here.begin(),here.end(),[](auto a,auto b){return a->start<b->start;});
-    for (size_t i=all?1:0;i<here.size();++i) {
-        int at=here[i]->start, before=i?here[i-1]->end():0;
-        if (at<=before || (!all && (frame<before || frame>=at))) continue;
-        int distance=at-before;
-        std::set<int> links;
-        for (auto c:here) if (c->start>=at && c->link) links.insert(c->link);
-        auto moving=[&](const Clip& c){
-            return !s.locked(c.track) && ((c.track==lane && c.start>=at) || links.contains(c.link));
-        };
-        for (auto& c:s.clips) if (moving(c)) {
-            distance=std::min(distance,c.start);
-            for (auto& other:s.clips) if (other.track==c.track && other.end()<=c.start && !moving(other))
-                distance=std::min(distance,c.start-other.end());
+    std::set<int> targetLanes;
+    if (lane) targetLanes.insert(lane);
+    else {
+        for (auto& c:s.clips) if (s.selected.contains(c.id) && !s.locked(c.track)) targetLanes.insert(c.track);
+        if (targetLanes.empty()) for (auto& [k,t]:s.tracks) if (!t.locked) targetLanes.insert(k);
+    }
+    for (int currentLane:targetLanes) {
+        std::vector<Clip*> here;
+        for (auto& c:s.clips) if (c.track==currentLane) here.push_back(&c);
+        std::sort(here.begin(),here.end(),[](auto a,auto b){return a->start<b->start;});
+        for (size_t i=all?1:0;i<here.size();++i) {
+            int at=here[i]->start, before=i?here[i-1]->end():0;
+            if (at<=before || (!all && (frame<before || frame>=at))) continue;
+            int distance=at-before;
+            std::set<int> links;
+            for (auto c:here) if (c->start>=at && c->link) links.insert(c->link);
+            auto moving=[&](const Clip& c){
+                return !s.locked(c.track) && ((c.track==currentLane && c.start>=at) || links.contains(c.link));
+            };
+            for (auto& c:s.clips) if (moving(c)) {
+                distance=std::min(distance,c.start);
+                for (auto& other:s.clips) if (other.track==c.track && other.end()<=c.start && !moving(other))
+                    distance=std::min(distance,c.start-other.end());
+            }
+            if (!distance) break;
+            for (auto& c:s.clips) if (moving(c)) c.start-=distance;
+            if (!all || distance<at-before) break;
         }
-        if (!distance) break;
-        for (auto& c:s.clips) if (moving(c)) c.start-=distance;
-        if (!all || distance<at-before) break;
     }
     return commit(std::move(s));
 }
@@ -719,6 +732,7 @@ bool Timeline::retime(std::vector<Clip>& clips,double from,double to) {
         c.start=scale(c.start);c.length=end-c.start;
         if (c.length<1) return false;
         c.in*=to/from; c.sourceLength=std::max(int(std::ceil(c.in-1e-8)),scale(c.sourceLength));
+        if (c.reversedFromAsset>=0) c.reversedFromIn*=to/from;
         if(!c.fixed() && c.available(to,false)<c.length)
             c.sourceLength=std::max(c.sourceLength,int(std::ceil(c.clock.source(c.in/to,c.length/to)*to)));
         c.transform.fit(c.length/to);

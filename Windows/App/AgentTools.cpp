@@ -260,7 +260,7 @@ QJsonValue AgentHub::execute(Session& session,QString name,const Obj& args) {
             if (c.clock.ramped) result["speed_ramp"]=Obj{{"from",c.clock.b},{"to",c.clock.c},
                 {"ease_in",c.clock.b-c.clock.a},{"ease_out",c.clock.d-c.clock.c},
                 {"start_speed",c.clock.first},{"end_speed",c.clock.last}};
-            result["reversed"]=c.clock.reverse;
+            result["reversed"]=c.isReversed();
             result["freeze_frame"]=c.clock.freeze;
         }
         if (c.link) for (auto& other:state.clips)
@@ -782,7 +782,7 @@ QJsonValue AgentHub::execute(Session& session,QString name,const Obj& args) {
         if (name=="delete_clips") ok=timeline.remove(args["ripple"].toBool());
         if (name=="detach_audio") ok=timeline.link(false);
         if (name=="set_speed" || name=="reverse_clip" || name=="set_speed_ramp")
-            ok=timeline.timing(args["speed"].toDouble(first.clock.speed),name=="reverse_clip",name=="set_speed_ramp",ramp);
+            ok=e.applyTiming(args["speed"].toDouble(first.clock.speed),name=="reverse_clip",name=="set_speed_ramp",ramp);
         if (!ok) {
             timeline.select(-1);
             for (auto id:next.selected) if (!state.selected.contains(id)) timeline.select(id,true,true);

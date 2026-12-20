@@ -209,6 +209,8 @@ Editor::Clipboard Editor::copy() {
         first=std::min(first,c.start);
         board.trackIds[c.track]=s.tracks.at(c.track).identity;
         board.assets[c.asset]=library.at(c.asset);
+        if (c.reversedFromAsset>=0 && c.reversedFromAsset<library.size())
+            board.assets[c.reversedFromAsset]=library.at(c.reversedFromAsset);
         board.metadata[c.id]=project.originals.value(c.origin);
     }
     for (auto& c:board.clips) c.start-=first;
@@ -242,6 +244,7 @@ int Editor::paste(const Clipboard& board,int at) {
     const int initial=int(timeline.state().clips.size());
     for (auto& c:copies) {
         c.asset=mapping.value(c.asset);
+        if (c.reversedFromAsset>=0) c.reversedFromAsset=mapping.value(c.reversedFromAsset,-1);
         end=std::max(end,at+c.end());
         if (board.source==this) {
             auto& lanes=timeline.state().tracks;
@@ -286,12 +289,33 @@ void Editor::addSolid(int frame) {
     library.append(a);emit assetsChanged();edit();
 }
 
+bool Editor::applyTiming(double speed,bool rev,bool sticky,const std::vector<double>& points) {
+    if(restricted())return false;
+    for(auto& c:timeline.state().clips) if(timeline.state().selected.contains(c.id) && library.at(c.asset).still)return false;
+    if(rev) {
+        auto s=timeline.state();
+        bool legacy=false;
+        for(auto& c:s.clips) if(s.selected.contains(c.id) && !s.locked(c.track) && !c.fixed() && c.reversedFromAsset>=0) {
+            int orig=c.reversedFromAsset;
+            if(orig>=library.size() || s.removedAssets.contains(orig))return false;
+            c.asset=orig;
+            c.in=c.reversedFromIn;
+            c.sourceLength=std::max(library.at(orig).frames,int(std::ceil(c.in-1e-8)));
+            if(c.available(s.rate,false)<c.length)
+                c.sourceLength=std::max(c.sourceLength,int(std::ceil(c.clock.source(c.in/s.rate,c.length/s.rate)*s.rate)));
+            c.reversedFromAsset=-1;
+            c.reversedFromIn=0;
+            c.stabilization.reset();
+            legacy=true;
+        }
+        if(legacy)return timeline.commit(std::move(s));
+    }
+    return timeline.timing(speed,rev,sticky,points);
+}
 void Editor::timing(double speed,bool rev,bool sticky,QVariantList curve) {
-    if(restricted())return;
     std::vector<double> points;
     for(auto v:curve) {if(!std::isfinite(v.toDouble()))return;points.push_back(v.toDouble());}
-    for(auto& c:timeline.state().clips) if(timeline.state().selected.contains(c.id) && library.at(c.asset).still)return;
-    if(timeline.timing(speed,rev,sticky,points))edit();
+    if(applyTiming(speed,rev,sticky,points))edit();
 }
 void Editor::freezeFrame(int frame) {
     if(restricted())return;
@@ -303,6 +327,69 @@ void Editor::transition(int id,bool out,QString kind,double seconds) {
     if(restricted() || !std::isfinite(seconds))return;
     if(!QStringList{"","dissolve","dipToBlack","wipe"}.contains(kind))return;
     if(timeline.transition(id,out,kind.toStdString(),seconds)) edit();
+}
+
+namespace {
+const gc::Clip* dissolveCandidate(const gc::State& s,int frame) {
+    const gc::Clip* best=nullptr;
+    int bestDist=std::numeric_limits<int>::max();
+    for(const auto& b:s.clips) {
+        if(b.track<=0 || s.locked(b.track))continue;
+        auto prev=std::find_if(s.clips.begin(),s.clips.end(),[&](const auto& a){
+            return a.track==b.track && a.end()==b.start;
+        });
+        if(prev==s.clips.end())continue;
+        if(!s.selected.contains(b.id) && !s.selected.contains(prev->id))continue;
+        int dist=std::abs(b.start-frame);
+        if(!best || dist<bestDist) {best=&b;bestDist=dist;}
+    }
+    return best;
+}
+}
+
+bool Editor::canAddDissolve() const {
+    return !restricted() && dissolveCandidate(timeline.state(),0)!=nullptr;
+}
+
+void Editor::addDissolve(int frame) {
+    if(restricted())return;
+    const auto* target=dissolveCandidate(timeline.state(),frame);
+    if(!target)return;
+    if(target->transition.empty() && timeline.transition(target->id,false,"dissolve",0.5)) edit();
+}
+
+void Editor::evenOutLevels() {
+    if(restricted())return;
+    auto s=timeline.state();
+    std::vector<gc::Clip*> targets;
+    for(auto& c:s.clips) if(c.track<0 && s.selected.contains(c.id) && !s.locked(c.track)) targets.push_back(&c);
+    if(targets.empty()) {
+        for(auto& c:s.clips) if(c.track<0 && !s.locked(c.track)) targets.push_back(&c);
+    }
+    bool changedAny=false;
+    for(auto* c:targets) {
+        const auto& a=library.at(c->asset);
+        if(a.missing || a.generated)continue;
+        double start=c->in/s.rate, stop=c->sourceAt(c->length,s.rate)/s.rate;
+        if(c->clock.reverse) {
+            double total=c->sourceLength/s.rate;
+            std::swap(start,stop);
+            start=std::max(0.,total-start);
+            stop=std::max(start,total-stop);
+        }
+        auto level=media::meanLevelDB(a.path,start,stop-start);
+        if(!level)continue;
+        double gain=std::clamp(std::round((-20.0-*level)*10.0)/10.0,-24.0,12.0);
+        if(std::abs(c->gain-gain)>1e-6) {c->gain=gain;changedAny=true;}
+    }
+    if(changedAny && timeline.commit(std::move(s))) edit();
+}
+
+void Editor::clearMarkers() {
+    if(restricted() || timeline.state().markers.empty())return;
+    auto s=timeline.state();
+    s.markers.clear();
+    if(timeline.commit(std::move(s))) edit(false);
 }
 void Editor::loadLook(QUrl url) {
     if(!url.isLocalFile() || !media::validCube(url.toLocalFile())) {

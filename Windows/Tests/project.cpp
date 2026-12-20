@@ -255,5 +255,87 @@ int main(int argc,char** argv) {
         CHECK(check->clips().first().toMap()["framing"].toMap()==transform);
         CHECK(!check->restricted() && check->clips().size()==4);
     }
+    {
+        // Phase 7.5: legacy Mac reversedFrom, null transform, object-form captionFixes,
+        // dangling duckUnder, clearMarkers, multi-track closeAllGaps, addDissolve, evenOutLevels.
+        auto compat=read(dest+"/position.room");
+        auto cp=compat["project"].toObject();
+        auto cassets=cp["assets"].toArray();
+        auto a0=cassets[0].toObject();
+        a0["path"]=dest+"/new.mp4";
+        a0.remove("relativePath");
+        cassets[0]=a0;
+        auto origAsset=a0;
+        auto origID=Project::uuid();
+        origAsset["id"]=origID;
+        cassets.append(origAsset);
+        cp["assets"]=cassets;
+        auto atracks=cp["audioTracks"].toArray();
+        if (!atracks.isEmpty()) {
+            auto at=atracks[0].toObject();
+            at["duckUnder"]=Project::uuid(); // Dangling track ID should not force protected mode.
+            atracks[0]=at;
+            cp["audioTracks"]=atracks;
+        }
+        cp["captionFixes"]=QJsonObject{{cassets[0].toObject()["id"].toString(),
+            QJsonArray{QJsonObject{{"start",0.1},{"text","你好"}}}},
+            {Project::uuid(),QJsonArray{}}};
+        auto cclips=cp["clips"].toArray();
+        auto c0=cclips[0].toObject();
+        c0["transform"]=QJsonValue::Null;
+        c0["reversedFrom"]=QJsonObject{{"assetID",origID},{"sourceStart",0.2}};
+        cclips[0]=c0;
+        cp["clips"]=cclips;
+        compat["project"]=cp;
+        auto compatPath=dest+"/compat.room";
+        write(compatPath,compat);
+        Workspace w(base+"/compat");
+        CHECK(w.open(url(compatPath)));
+        auto* e=w.editor();
+        CHECK(!e->restricted());
+        CHECK(e->clips()[0].toMap()["reversed"].toBool());
+        CHECK(w.save(url(dest+"/compat-saved.ghostcut")));
+        auto savedClip=read(dest+"/compat-saved.ghostcut")["project"].toObject()["clips"].toArray()[0].toObject();
+        CHECK(savedClip["reversedFrom"].toObject()["assetID"].toString().compare(origID,Qt::CaseInsensitive)==0);
+        CHECK(std::abs(savedClip["reversedFrom"].toObject()["sourceStart"].toDouble()-0.2)<1e-6);
+        // Un-reversing a legacy reversedFrom clip restores its original asset and sourceStart.
+        e->select(e->clips()[0].toMap()["id"].toInt(),false);
+        e->timing(1,true,false,{});
+        CHECK(!e->clips()[0].toMap()["reversed"].toBool());
+        CHECK(e->clips()[0].toMap()["asset"].toInt()==1);
+        CHECK(std::abs(e->clips()[0].toMap()["inPoint"].toDouble()-5.0)<1e-6);
+        e->action("Undo",0);
+        CHECK(e->clips()[0].toMap()["reversed"].toBool() && e->clips()[0].toMap()["asset"].toInt()==0);
+        // Clear all markers in one undo step.
+        e->action("Marker",5);
+        CHECK(e->markers().size()>=2);
+        e->clearMarkers();
+        CHECK(e->markers().isEmpty());
+        e->action("Undo",0);
+        CHECK(e->markers().size()>=2);
+        // Add dissolve on selected cut, multi-track closeAllGaps, and evenOutLevels.
+        e->select(e->clips()[0].toMap()["id"].toInt(),false);
+        e->action("Split",25);
+        e->select(e->clips().first().toMap()["id"].toInt(),false);
+        CHECK(e->canAddDissolve());
+        e->addDissolve(25);
+        bool hasDissolve=false;
+        for (const auto& c:e->clips()) if (c.toMap()["transition"].toString()=="dissolve") hasDissolve=true;
+        CHECK(hasDissolve);
+        e->evenOutLevels();
+        double leveled=0;
+        for (const auto& c:e->clips()) if (c.toMap()["track"].toInt()<0 && c.toMap()["selected"].toBool()) leveled=c.toMap()["gain"].toDouble();
+        CHECK(std::abs(leveled)>1e-3);
+        // Create a gap and verify multi-track closeGaps(0, -1, true).
+        int secondID=0;
+        for (const auto& c:e->clips()) if (c.toMap()["track"].toInt()>0 && c.toMap()["start"].toInt()>0) secondID=c.toMap()["id"].toInt();
+        CHECK(secondID>0);
+        e->select(secondID,false);
+        e->drag(secondID,0,15,0,0,true);
+        CHECK(e->hasGap(1,26));
+        e->select(-1,false);
+        e->closeGaps(0,-1,true);
+        CHECK(!e->hasGap(1,26));
+    }
     std::cout<<"Project OK\n";
 }

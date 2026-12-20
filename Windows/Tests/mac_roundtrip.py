@@ -41,12 +41,15 @@ if !FileManager.default.fileExists(atPath: result.path) {
     project.videoTracks[0].name = "主画面"
     let asset = MediaAsset(path: "/missing/旅行.mp4", name: "旅行.mp4", kind: .video,
                            duration: 2, width: 320, height: 180, fps: 25, hasAudio: true)
-    project.assets = [asset]
+    let originalAsset = MediaAsset(path: "/missing/原片.mp4", name: "原片.mp4", kind: .video,
+                                   duration: 2, width: 320, height: 180, fps: 25, hasAudio: true)
+    project.assets = [asset, originalAsset]
     let link = UUID()
     for track in [project.videoTracks[0],project.audioTracks[0]] {
         project.clips.append(Clip(trackID: track.id, kind: track.kind == .audio ? .audio : .video,
                                   assetID: asset.id, start: 0, duration: 2, linkID: link))
     }
+    project.clips[0].reversedFrom = ReverseSource(assetID: originalAsset.id, sourceStart: 0.2)
     project.clips[0].transform = ClipTransform(scale: 2, x: 0.125, y: 0,
         zoom: .starter(.inOut, length: 2), xMove: .starter(.zoomIn, from: -0.2, length: 2))
     project.hdr = true
@@ -86,6 +89,7 @@ if !FileManager.default.fileExists(atPath: result.path) {
     precondition(after.clips[2].levels == before.clips[0].levels && after.clips[2].dropShadow == before.clips[0].dropShadow)
     precondition(after.clips[2].hueSaturation == before.clips[0].hueSaturation && after.clips[2].ramp == before.clips[0].ramp)
     precondition(after.clips[2].stabilization == before.clips[0].stabilization)
+    precondition(after.clips[0].reversedFrom == before.clips[0].reversedFrom && after.clips[2].reversedFrom == before.clips[0].reversedFrom)
     precondition(after.clips[3].voiceIsolation == before.clips[1].voiceIsolation)
     precondition(after.clips[3].eq == before.clips[1].eq && after.clips[3].fadeOutCurve == .smooth)
     precondition(after.fps == 25 && after.clips.count == 4)

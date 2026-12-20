@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.7.5
+# GhostCut Windows Dev 0.7.6
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,13 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 7.5 · Editor parity and Mac compatibility
+
+- All 51 Mac keyboard shortcuts are now wired on Windows, including `Add Dissolve` (`Ctrl+D`), `Freeze Frame` (`Alt+F`), `Reverse` (`Alt+R`), `Copy Grade` (`Ctrl+Shift+C`) and `Paste Grade` (`Ctrl+Shift+V`).
+- Added Mac-aligned **Clip**, **Mark** and **View** menus, **Even Out Audio Levels**, **Clear All Markers**, multi-track **Close All Gaps**, and the **Magic** tab in Settings (for the five external AI apps).
+- Legacy Mac `reversedFrom` clips now open editable (no longer forcing protected mode), round-trip cleanly across Mac and Windows, and restore their original source when un-reversed. Explicit `null` fields, object-form `captionFixes`, and stale `duckUnder` references also open without triggering protected mode.
+- MCP `set_shortcut` supports `{"action":"all","shortcut":"default"}` to restore all shortcuts at once; `selection_action` adds `add_dissolve` and `even_out_levels`; `track_action` supports `track: "all"` for `close_all_gaps`.
 
 ## Phase 7.4 · Preview and long sequences
 

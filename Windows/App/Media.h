@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QStringList>
 #include <QUrl>
+#include <optional>
 
 struct Asset {
     QString path, name;
@@ -21,6 +22,7 @@ bool validCube(QString path);
 QString gradeFilter(QJsonObject fx,QString transfer,bool hdr,const QString& graph);
 bool fcpxml(const gc::State& state,const QList<Asset>& assets,const QString& path,bool rangeOnly);
 QString tool(QString name);
+std::optional<double> meanLevelDB(const QString& path,double startSec,double durationSec);
 double standardRate(double rate);
 Asset probe(const QString& path, const QByteArray& json);
 QStringList render(const gc::State& state, const QList<Asset>& assets, bool preview,

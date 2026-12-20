@@ -171,6 +171,8 @@ Rectangle {
                 id:props;objectName:"clipPropertiesMenu"
                 MenuItem {text:"Copy Properties";enabled:panel.count===1;onTriggered:editor.properties("copy")}
                 MenuItem {text:"Paste Properties";enabled:editor.copiedProperties;onTriggered:editor.properties("paste")}
+                MenuItem {text:"Copy Grade";enabled:editor.effectOptions.copyGrade;onTriggered:editor.properties("copyGrade")}
+                MenuItem {text:"Paste Grade";enabled:editor.effectOptions.pasteGrade;onTriggered:editor.properties("pasteGrade")}
                 MenuSeparator {}
                 MenuItem {text:"Reset All";enabled:editor.effectOptions.reset;onTriggered:editor.properties("reset")}
                 MenuItem {text:"Remove All Effects";enabled:editor.effectOptions.remove;onTriggered:editor.properties("removeEffects")}

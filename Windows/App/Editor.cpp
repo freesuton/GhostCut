@@ -186,7 +186,7 @@ QVariantList Editor::clips() const {
         {"id",c.id},{"asset",c.asset},{"start",c.start},{"length",c.length},{"inPoint",c.in},
         {"track",c.track},{"linkId",c.link},{"gain",c.gain},{"fadeIn",c.fadeIn},{"fadeOut",c.fadeOut},{"linked",c.link!=0},{"grouped",c.group!=0},
         {"stabilization",analysis::summary(c,fps())},{"separation",QString::fromStdString(c.separation)},
-        {"effects",typeset::unpack(c.effects).toVariantMap()},{"speed",c.clock.speed},{"reversed",c.clock.reverse},
+        {"effects",typeset::unpack(c.effects).toVariantMap()},{"speed",c.clock.speed},{"reversed",c.isReversed()},
         {"freeze",c.clock.freeze},{"solid",c.solid},{"timed",!c.fixed() && !library.at(c.asset).still},
         {"transition",QString::fromStdString(c.transition)},{"transitionSeconds",c.transitionSeconds},
         {"ramp",c.clock.ramped?QVariantList{c.clock.a,c.clock.b,c.clock.c,c.clock.d,c.clock.first,c.clock.last}:QVariantList{}},
