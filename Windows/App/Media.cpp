@@ -185,8 +185,9 @@ QStringList media::render(const gc::State& state, const QList<Asset>& assets, bo
             if(hdr)motion.replace("format=yuva444p,","format=yuva444p10le,");
             QString align=preroll>1e-8 && !c.clock.freeze
                 ?",settb=AVTB,setpts=PTS-"+QString::number(preroll,'f',9)+"/TB":"";
+            const QString scaleFlags=preview?":flags=fast_bilinear":"";
             filters<<"["+index+":V:0]"+fx::clock(c,state.rate,true)+align+",fps="+rate+":start_time=0"+freeze+
-                ",scale="+size+":force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,"
+                ",scale="+size+":force_original_aspect_ratio=decrease:force_divisible_by=2"+scaleFlags+",setsar=1,"
                 "tpad=stop_mode=clone:stop_duration="+sec(c.length+1)+",trim=end_frame="+QString::number(c.length)
                 +stabilize+grade+fx::video(c,state.rate,canvas,effects,edge,hdr)+motion+",setpts=PTS+"+QString::number(c.start)+"[layer"+index+"]";
             auto layer=fx::shadow("[layer"+index+"]",index,filters,effects,canvas,hdr);
@@ -269,6 +270,8 @@ QStringList media::render(const gc::State& state, const QList<Asset>& assets, bo
     QByteArray content=filters.join(";\n").toUtf8();
     if(!graph.open(QIODevice::WriteOnly) || graph.write(content)!=content.size() || !graph.flush())return {};
     args<<"-/filter_complex"<<graphPath;
+    if (const int threads=options.value("threads").toInt(); threads>0)
+        args<<"-threads"<<QString::number(threads);
     if(!wav)args<<"-map"<<picture;
     if(sound)args<<"-map"<<soundtrack;
     args<<"-t"<<sec(frames);

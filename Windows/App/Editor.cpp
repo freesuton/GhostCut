@@ -10,8 +10,6 @@ Editor::Editor() {
     connect(this,&Editor::changed,this,&Editor::analysisChanged);
     analysisTimer.setSingleShot(true);
     connect(&analysisTimer,&QTimer::timeout,this,&Editor::runAnalysis);
-    proxyJob.setWorkingDirectory(cache.path());
-    proxyJob.setStandardOutputFile(QProcess::nullDevice());
 #ifdef Q_OS_WIN
     previewEncoders={"nvenc","qsv","amf"};
 #endif
@@ -19,9 +17,6 @@ Editor::Editor() {
     exportJob.setWorkingDirectory(cache.path());
     debounce.setSingleShot(true);
     connect(&debounce,&QTimer::timeout,this,&Editor::prepare);
-    connect(&proxyJob,&QProcess::finished,this,[this](int exit,QProcess::ExitStatus result){
-        finishPart(exit==0 && result==QProcess::NormalExit);
-    });
     connect(&exportJob,&QProcess::finished,this,[this](int code,QProcess::ExitStatus result){
         finishExport(!code && result==QProcess::NormalExit);
     });
@@ -42,11 +37,10 @@ Editor::Editor() {
             }
         }
     });
-    for (QProcess* p : {&probeJob,&proxyJob,&exportJob}) {
+    for (QProcess* p : {&probeJob,&exportJob}) {
         connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError error){
             if (error!=QProcess::FailedToStart) return;
             if (p==&probeJob) {pending.clear();agentImports.clear();}
-            if (p==&proxyJob) {finishPart(false);return;}
             if (p==&exportJob) finishExport(false);
             notify("Cannot start "+QFileInfo(p->program()).fileName()+" · check installation");
         });
@@ -89,8 +83,9 @@ Editor::~Editor() {
         activeJob->requestInterruption();
         activeJob->wait();
     }
+    stopProxyWorkers();
     auto jobs=findChildren<QProcess*>();
-    jobs << &probeJob << &proxyJob << &exportJob;
+    jobs << &probeJob << &exportJob;
     for (auto* job : jobs) {
         job->disconnect(this);
         if (job->state()!=QProcess::NotRunning) {job->kill(); job->waitForFinished();}
@@ -119,9 +114,15 @@ void Editor::drawNext() {
                     library[index].metadata["transfer"]=transfer;
                     if(transfer=="smpte2084" || transfer=="arib-std-b67")rebuild();
                     else if (!suspended && !restricted() && liveMovie.isEmpty()) {
-                        liveMovie=preview::directSource(timeline.state(),library);
+                        const auto direct=preview::directPlan(timeline.state(),library);
+                        liveMovie=direct.source;
                         if (!liveMovie.isEmpty()) {
                             renderInfo["direct_available"]=true;
+                            renderInfo["direct_in_frames"]=direct.inFrame;
+                            renderInfo["direct_in_ms"]=qRound(direct.inFrame*1000./fps());
+                            renderInfo["direct_duration_ms"]=qRound(direct.durationFrames*1000./fps());
+                            renderInfo["direct_audio_gain"]=direct.audioGain;
+                            renderInfo["direct_audio_muted"]=direct.audioMuted;
                             emit previewChanged();
                             emit statusChanged();
                         }

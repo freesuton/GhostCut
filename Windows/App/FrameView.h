@@ -39,12 +39,16 @@ signals:
 private:
     QPointer<QVideoSink> video;
     QImage image;
-    qint64 pts=-1;
+    qint64 pts=-1,renderedPts=-2;
     void refresh() {
         const auto frame=video?video->videoFrame():QVideoFrame();
-        if (pts!=frame.startTime()) {pts=frame.startTime();emit timestampChanged();}
-        if (!isVisible()) { image={}; return; }
-        image=frame.isValid()?frame.toImage():QImage();
+        const qint64 nextPts=frame.startTime();
+        if (pts!=nextPts) {pts=nextPts;emit timestampChanged();}
+        if (!isVisible()) { image={}; renderedPts=-2; return; }
+        if (!frame.isValid()) { image={}; renderedPts=-2; update(); return; }
+        if (renderedPts==nextPts && !image.isNull()) return;
+        image=frame.toImage();
+        renderedPts=nextPts;
         update();
     }
 };

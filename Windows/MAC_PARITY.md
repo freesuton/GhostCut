@@ -201,3 +201,10 @@
   3. 真实安装的 Claude / ChatGPT (Codex) / Gemini / Antigravity / DeepSeek Harness 账号联调与草稿工作流；
   4. Final Cut Pro 与 DaVinci Resolve 导入导出 `.fcpxml`，以及真实 Mac App ↔ Windows 工程互开；
   5. 洁净 Windows 11 实机运行签名打包后的 `Setup.exe` 与 `installer.ps1`（安装、文件关联双击打开、覆盖升级、卸载与用户数据保留）。
+
+## Phase 9 · Dev 0.9.0（预览与合成性能优化）
+
+- **并行分段代理渲染池（[Preview.cpp](App/Preview.cpp)）**：多段 8 秒代理从单进程串行升级为 2～4 路有界并行 FFmpeg Worker 池，按并发数分配 `-threads` 避免核心抖动，命中缓存的段 O(1) 跳过，并安全处理相同内容哈希段的并发重命名与编码器回退；`previewInfo` 暴露 `parallel_workers`。
+- **无状态视觉特效与静态变换分段化**：无关键帧的静态 `Transform` 与逐帧无状态视觉特效（`grade`、`hueSaturation`、`levels`、`mask`、`greenScreen`、`dropShadow`）现支持按 8 秒分段并行渲染与段级缓存复用，音频 EQ/淡化/防抖/关键帧/转场保持不可拆以保证时序正确性。
+- **零延迟直放扩展（`preview::DirectPlan` + [Main.qml](UI/Main.qml)）**：单段裁剪片段（`in ≥ 0`）、衰减音量（`≤ 0 dB`）与静音轨道均保持原片 0ms 直放（由播放器偏移源时间并实时控制 `AudioOutput` 音量与静音）。
+- **快速缩放、帧拷贝去重与实时交互层（[Media.cpp](App/Media.cpp) / [FrameView.h](App/FrameView.h) / [CanvasTools.qml](UI/CanvasTools.qml)）**：预览缩放启用 `fast_bilinear`（导出保持完整质量）；`FrameView` 跳过同时间戳重复 `toImage()`；拖动遮罩手柄实时渲染 60fps 遮罩外暗化区，GPU RHI 下按需启用 `MultiEffect` 实时基础调色近似（软件后端自动跳过且零警告）。

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtMultimedia
 import GhostCut 1.0
 
@@ -40,26 +41,42 @@ Item {
                 x:parent.width*(0.5+(dataClip?.x||0))-width/2
                 y:parent.height*(0.5+(dataClip?.y||0))-height/2
                 clip:true
-                Rectangle {anchors.fill:parent;visible:!!layer.dataClip?.solid;color:{let c=layer.dataClip?.color;return c?.r!==undefined?Qt.rgba(c.r,c.g,c.b,1):"transparent"}}
-                Image {anchors.fill:parent;source:layer.dataClip?.title?layer.dataClip.image:layer.asset?.image?layer.asset.path:"";autoTransform:true}
-                Loader {
-                    active:!!layer.asset && !layer.asset.image && !layer.dataClip?.title && !layer.dataClip?.solid;anchors.fill:parent
-                    sourceComponent:Component {
-                        Item {
-                            id:layerSurface
-                            transform:Projection {surface:layerSurface;coefficients:layer.dataClip?.projection||[]}
-                            MediaPlayer {
-                                id:sample;source:layer.asset?.path||"";videoOutput:sampleOutput
-                                property int at:layer.dataClip?.time||0
-                                onAtChanged:if(seekable)position=at
-                                onMediaStatusChanged:if(mediaStatus===MediaPlayer.LoadedMedia) {pause();position=at}
+                Item {
+                    id:layerContent;anchors.fill:parent
+                    Rectangle {anchors.fill:parent;visible:!!layer.dataClip?.solid;color:{let c=layer.dataClip?.color;return c?.r!==undefined?Qt.rgba(c.r,c.g,c.b,1):"transparent"}}
+                    Image {anchors.fill:parent;source:layer.dataClip?.title?layer.dataClip.image:layer.asset?.image?layer.asset.path:"";autoTransform:true}
+                    Loader {
+                        active:!!layer.asset && !layer.asset.image && !layer.dataClip?.title && !layer.dataClip?.solid;anchors.fill:parent
+                        sourceComponent:Component {
+                            Item {
+                                id:layerSurface
+                                transform:Projection {surface:layerSurface;coefficients:layer.dataClip?.projection||[]}
+                                MediaPlayer {
+                                    id:sample;source:layer.asset?.path||"";videoOutput:sampleOutput
+                                    property int at:layer.dataClip?.time||0
+                                    onAtChanged:if(seekable)position=at
+                                    onMediaStatusChanged:if(mediaStatus===MediaPlayer.LoadedMedia) {pause();position=at}
+                                }
+                                VideoOutput {id:sampleOutput;anchors.fill:parent;visible:GraphicsInfo.api!==GraphicsInfo.Software}
+                                FrameView {anchors.fill:parent;sink:sampleOutput.videoSink;visible:!sampleOutput.visible}
                             }
-                            VideoOutput {id:sampleOutput;anchors.fill:parent;visible:GraphicsInfo.api!==GraphicsInfo.Software}
-                            FrameView {anchors.fill:parent;sink:sampleOutput.videoSink;visible:!sampleOutput.visible}
+                        }
+                    }
+                    Rectangle {anchors.fill:parent;color:"black";opacity:1-(layer.dataClip?.fade??1)}
+                }
+                // GPU-only live grade approximation during interim scrubbing; bypassed on software RHI.
+                Loader {
+                    anchors.fill:parent
+                    active:GraphicsInfo.api!==GraphicsInfo.Software && !!layer.dataClip?.liveGrade && Object.keys(layer.dataClip.liveGrade).length>0
+                    sourceComponent:Component {
+                        MultiEffect {
+                            source:layerContent
+                            brightness:layer.dataClip.liveGrade.brightness||0
+                            contrast:layer.dataClip.liveGrade.contrast||0
+                            saturation:layer.dataClip.liveGrade.saturation||0
                         }
                     }
                 }
-                Rectangle {anchors.fill:parent;color:"black";opacity:1-(layer.dataClip?.fade??1)}
             }
         }
         Rectangle {anchors.fill:parent;color:"transparent";border.color:"#818181";z:100000}
@@ -117,6 +134,19 @@ Item {
         onPositionChanged:e=>{if(pressed)move(e,false)}
         onReleased:e=>{move(e,true);initial=null;dragging=false}
         onCanceled:{initial=null;dragging=false;tools.appRoot.clearDraft()}
+    }
+    // Live dim scrim around the mask rectangle while interactively dragging mask handles.
+    Item {
+        x:tools.picture.x;y:tools.picture.y;width:tools.picture.width;height:tools.picture.height;clip:true
+        visible:!!maskOverlay.draft && maskOverlay.visible && !maskOverlay.draft.invert
+        readonly property real leftEdge:Math.max(0,maskOverlay.x-tools.picture.x)
+        readonly property real topEdge:Math.max(0,maskOverlay.y-tools.picture.y)
+        readonly property real rightEdge:Math.min(width,leftEdge+maskOverlay.width)
+        readonly property real bottomEdge:Math.min(height,topEdge+maskOverlay.height)
+        Rectangle {x:0;y:0;width:parent.width;height:parent.topEdge;color:"#99000000"}
+        Rectangle {x:0;y:parent.bottomEdge;width:parent.width;height:Math.max(0,parent.height-parent.bottomEdge);color:"#99000000"}
+        Rectangle {x:0;y:parent.topEdge;width:parent.leftEdge;height:Math.max(0,parent.bottomEdge-parent.topEdge);color:"#99000000"}
+        Rectangle {x:parent.rightEdge;y:parent.topEdge;width:Math.max(0,parent.width-parent.rightEdge);height:Math.max(0,parent.bottomEdge-parent.topEdge);color:"#99000000"}
     }
     // Coordinates are relative to the picture before its animated transform.
     Item {

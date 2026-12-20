@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.8.0
+# GhostCut Windows Dev 0.9.0
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,13 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 9 · Preview & compositing performance (`0.9.0`)
+
+- **Parallel segmented proxy worker pool**: `Preview.cpp` now renders independent 8-second segments across `2–4` bounded parallel FFmpeg workers with per-worker `-threads` quotas, O(1) cache-hit skipping, safe concurrent identical-segment hash handling, and unified encoder fallback.
+- **Stateless visual effect & static transform partitioning**: Static (non-animated) transforms and per-frame stateless visual effects (`grade`, `hueSaturation`, `levels`, `mask`, `greenScreen`, `dropShadow`) now partition cleanly into 8-second cached segments instead of forcing single-segment full-timeline renders.
+- **Expanded zero-latency direct playback (`DirectPlan`)**: Single trimmed clips starting at frame 0, volume-attenuated (`≤ 0 dB`), and muted clips now play directly at 0ms latency through `MediaPlayer` + `AudioOutput` gain/mute and source-offset clock mapping.
+- **Fast preview scaling, `FrameView` deduplication & GPU live preview**: Preview graphs use `:flags=fast_bilinear` (exports keep full bicubic/lanczos quality); `FrameView` skips redundant same-PTS `toImage()` copies; `CanvasTools.qml` adds 60fps live mask scrim dragging and GPU-only `MultiEffect` live basic grade preview (automatically bypassed on software RHI).
 
 ## Phase 8 · Release candidate engineering (`0.8.0`)
 

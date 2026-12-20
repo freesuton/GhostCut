@@ -150,11 +150,25 @@ QVariantList Editor::layersAt(int frame,QVariantMap patch) const {
         const bool startY=tf.yMove && tf.yMove->amount(time)<=.001;
         const double fade=std::min(1.,c.fadeIn?double(f)/c.fadeIn:1.)*
             std::min(1.,c.fadeOut?double(c.length-f)/c.fadeOut:1.);
+        const auto fxObj=typeset::unpack(c.effects);
+        const auto gradeObj=fxObj.value("grade").toObject();
+        QVariantMap liveGrade;
+        if (!gradeObj.isEmpty() && gradeObj.value("on").toBool(true) && gradeObj.value("look").toString().isEmpty()) {
+            const double exp=gradeObj.value("exposure").toDouble(0);
+            const double con=gradeObj.value("contrast").toDouble(0);
+            const double sat=gradeObj.value("saturation").toDouble(1);
+            if (std::abs(exp)>1e-4 || std::abs(con)>1e-4 || std::abs(sat-1.)>1e-4) {
+                liveGrade={{"brightness",std::clamp(exp*0.35,-0.8,0.8)},
+                           {"contrast",std::clamp(con*0.5,-0.8,0.8)},
+                           {"saturation",std::clamp(sat-1.0,-1.0,1.0)}};
+            }
+        }
         layers.append(QVariantMap{{"id",c.id},{"asset",c.asset},{"selected",selected},{"track",c.track},
             {"aspect",aspect},{"projection",analysis::projection(c,s.rate,aspect,f)},
             {"x",pos.x},{"y",pos.y},{"scale",pos.scale},{"fade",fade},{"startX",startX},{"startY",startY},
             {"originX",startX?tf.xMove->from:tf.limit(tf.x)},{"originY",startY?tf.yMove->from:tf.limit(tf.y)},
-            {"solid",c.solid},{"color",typeset::unpack(c.effects)["color"].toObject().toVariantMap()},
+            {"solid",c.solid},{"color",fxObj["color"].toObject().toVariantMap()},
+            {"liveGrade",liveGrade},
             {"time",qRound64((c.clock.reverse?std::max(0.,c.sourceLength-1-c.sourceAt(f,s.rate)):c.sourceAt(f,s.rate))*1000./s.rate)}});
     }
     return layers;

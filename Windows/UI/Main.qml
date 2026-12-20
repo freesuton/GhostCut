@@ -175,8 +175,10 @@ ApplicationWindow {
         seek(at)
     }
     // Integer milliseconds must land inside the requested frame in both viewers.
+    readonly property int directOffsetMs:player.direct?(editor.previewInfo.direct_in_ms||0):0
+    readonly property int directInFrames:player.direct?(editor.previewInfo.direct_in_frames||0):0
     function framePosition(f) {
-        return Math.ceil(Math.max(0,Math.min(f,editor.duration-1))*1000/editor.fps)
+        return directOffsetMs+Math.ceil(Math.max(0,Math.min(f,editor.duration-1))*1000/editor.fps)
     }
     function scrub(f,hear) {
         const ms=framePosition(f)
@@ -599,7 +601,10 @@ ApplicationWindow {
         property string failedFile:""
         readonly property bool direct:!!nativeFile && nativeFile!==failedFile
         source:direct?editor.liveSource:editor.preview
-        audioOutput:AudioOutput {}
+        audioOutput:AudioOutput {
+            volume:player.direct?(editor.previewInfo.direct_audio_gain??1):1
+            muted:player.direct?!!editor.previewInfo.direct_audio_muted:false
+        }
         onErrorOccurred: {
             if (direct && source.toString()===nativeFile) {
                 failedFile=nativeFile
@@ -611,11 +616,19 @@ ApplicationWindow {
         property bool resumeAfterEdit:false
         onPositionChanged: ms=>{
             if (!root.playing) return
-            const at=Math.round(ms*editor.fps/1000)
+            const at=Math.round((ms-root.directOffsetMs)*editor.fps/1000)
             if (root.loop && root.loopEnd>root.loopStart && (at>=root.loopEnd || at<root.loopStart)) {
                 root.frame=root.loopStart
-                position=Math.ceil(root.loopStart*1000/editor.fps)
-            } else root.frame=Math.min(editor.duration,at)
+                position=root.framePosition(root.loopStart)
+            } else if (player.direct && at>=editor.duration) {
+                if (root.loop) {
+                    root.frame=root.loopStart
+                    position=root.framePosition(root.loopStart)
+                } else {
+                    player.pause()
+                    root.frame=editor.duration
+                }
+            } else root.frame=Math.max(0,Math.min(editor.duration,at))
         }
         property bool needsFrame:true
         onSourceChanged:needsFrame=true
@@ -871,7 +884,7 @@ ApplicationWindow {
                                         objectName:"sequenceSurface"
                                         readonly property var pose:{
                                             if (!player.direct || !editor.duration) return null
-                                            const sample=paused.timestamp>=0?Math.round(paused.timestamp*editor.fps/1000000):root.frame
+                                            const sample=paused.timestamp>=0?Math.max(0,Math.round(paused.timestamp*editor.fps/1000000)-root.directInFrames):root.frame
                                             return editor.layersAt(Math.min(sample,editor.duration-1),root.motionDraft||{})[0]||null
                                         }
                                         readonly property real ratio:pose?.aspect||root.aspect
