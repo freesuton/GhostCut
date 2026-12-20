@@ -106,17 +106,26 @@ struct Step {
     int segment;
     double weight;
 };
-// Local linear regression avoids slowing down constant-speed pans near the ends.
-// Solve each shot independently, using the exact same DaVinci-aligned curves and
-// L1 refinement as CameraPath.swift.
+double medianOf(std::vector<double> v) {
+    if(v.empty())return 0;
+    std::sort(v.begin(),v.end());
+    size_t m=v.size()/2;
+    return v.size()%2?v[m]:.5*(v[m-1]+v[m]);
+}
+// Blend local-linear pan preservation (at low/moderate Smooth) with Gaussian tripod
+// damping (at high Smooth + high Cropping Ratio), while keeping logScale on a tight
+// local-linear filter so 3D forward dolly walks never suffer digital zoom-pumping.
 std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& steps,QJsonObject opts,double aspect,bool cornerAxes=false) {
     auto out=raw;
     const double smooth=std::clamp(opts["smooth"].toDouble(),0.,1.);
     const double ratio=std::clamp(opts["croppingRatio"].toDouble(),0.,1.);
-    const double headroom=1.0-ratio;
+    // Higher Cropping Ratio allows more cropping headroom and stronger stabilization.
+    const double headroom=ratio;
     const bool autoZoom=opts["autoZoom"].toBool();
     const double cropScale=autoZoom?(0.15+1.70*headroom):1.0;
-    const double sigma=(0.03+0.35*smooth+1.80*smooth*smooth)*cropScale;
+    const double sigma=(0.04+0.40*smooth+1.80*smooth*smooth)*cropScale;
+    const double sigmaScale=std::min(0.20,sigma);
+    const double tripod=std::pow(smooth,1.3)*(autoZoom?std::min(1.0,headroom*1.25):0.0);
     for(int start=0,end=0;start<int(raw.size());start=end){
         ++end;
         while(end<int(raw.size()) && steps[end].segment==steps[start].segment)++end;
@@ -124,7 +133,7 @@ std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& 
             std::fill(out.begin()+start,out.begin()+end,raw[(start+end)/2]);continue;
         }
         if(!smooth)continue;
-        for(int i=start,left=start;i<end;++i){
+        for(int i=start,left=start,leftSc=start;i<end;++i){
             check();
             while(left<i && steps[i].time-steps[left].time>3*sigma)++left;
             double w=0,wt=0,wtt=0;
@@ -137,17 +146,40 @@ std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& 
                 auto d=(raw[j]-raw[i])*k;
                 v+=d;vt+=d*t;
             }
+            Pose avg=w>1e-12?v*(1./w):Pose{};
             double det=w*wtt-wt*wt;
-            if(det>1e-12)out[i]+=(v*wtt-vt*wt)/det;
+            Pose lin=det>1e-12?(v*wtt-vt*wt)*(1./det):avg;
+            if(cornerAxes){
+                out[i]=raw[i]+lin*(1.0-tripod)+avg*tripod;
+            }else{
+                out[i][0]=raw[i][0]+(1.0-tripod)*lin[0]+tripod*avg[0];
+                out[i][1]=raw[i][1]+(1.0-tripod)*lin[1]+tripod*avg[1];
+                double rotTripod=0.35*tripod;
+                out[i][2]=raw[i][2]+(1.0-rotTripod)*lin[2]+rotTripod*avg[2];
+                while(leftSc<i && steps[i].time-steps[leftSc].time>3*sigmaScale)++leftSc;
+                double sw=0,swt=0,swtt=0,sv=0,svt=0;
+                for(int j=leftSc;j<end;++j){
+                    double t=steps[j].time-steps[i].time;
+                    if(t>3*sigmaScale)break;
+                    double k=std::exp(-.5*t*t/(sigmaScale*sigmaScale));
+                    sw+=k;swt+=k*t;swtt+=k*t*t;
+                    double dw=(raw[j][3]-raw[i][3])*k;
+                    sv+=dw;svt+=dw*t;
+                }
+                double sdet=sw*swtt-swt*swt;
+                double slin=sdet>1e-12?(sv*swtt-svt*swt)/sdet:(sw>1e-12?sv/sw:0.0);
+                out[i][3]=raw[i][3]+slin;
+            }
         }
         if(opts["optimizePath"].toBool()){
             const std::array<double,4> budgets=!autoZoom
                 ? std::array<double,4>{1e6,1e6,1e6,1e6}
                 : cornerAxes
                 ? std::array<double,4>{0.5*headroom,0.5*headroom,0.5*headroom,0.5*headroom}
-                : std::array<double,4>{0.5*headroom*aspect,0.5*headroom,0.35*headroom,0.5*headroom};
+                : std::array<double,4>{0.5*headroom*aspect,0.5*headroom,0.35*headroom,0.15*headroom};
             const double effectiveSmooth=std::min(1.5,smooth*cropScale);
-            for(int axis=0;axis<4;++axis){
+            const int axisCount=cornerAxes?4:3;
+            for(int axis=0;axis<axisCount;++axis){
                 check();
                 std::vector<double> times,source,result;
                 for(int i=start;i<end;++i){
@@ -268,47 +300,78 @@ QJsonObject analysis::stabilize(const Request& r,std::function<void(int)> report
     double aspect=motion["aspect"].toDouble();
     if(aspect<=0 || aspect>100)throw QString("Invalid motion data.");
     bool translation=opts["mode"]=="Translation",perspective=opts["mode"]=="Perspective";
+    const auto motionArr=motion["steps"].toArray();
     std::vector<Step> steps;
     std::vector<Pose> raw,upper,lower;
     std::vector<Matrix> frames;
-    Pose pose{};
-    Matrix acc=Matrix::eye();
-    int segment=-1,uncertain=0;
-    for(auto entry:motion["steps"].toArray()){
+    struct RawStep { double time; int seg; double dx,dy,x,y,angle,scale; QJsonArray h; };
+    std::vector<RawStep> parsed;
+    parsed.reserve(motionArr.size());
+    for(auto entry:motionArr){
         check();
         auto s=entry.toObject();
         double time=s["time"].toDouble();
-        if(!steps.empty() && time<=steps.back().time)throw QString("Invalid motion timestamps.");
-        bool reset=segment!=s["segment"].toInt();
-        segment=s["segment"].toInt();
-        double angle=s["angle"].toDouble(),scale=s["logScale"].toDouble(),x=s["x"].toDouble(),y=s["y"].toDouble();
-        auto h=s["homography"].toArray();
-        if(h.empty() && !steps.empty())++uncertain;
-        if(reset)pose={};
-        else if(translation){pose[0]-=s["dx"].toDouble();pose[1]-=s["dy"].toDouble();}
-        else{
-            pose[2]-=angle;pose[3]-=scale;
-            double a=std::cos(pose[2])*std::exp(pose[3]),b=std::sin(pose[2])*std::exp(pose[3]);
-            pose[0]-=a*x-b*y;pose[1]-=b*x+a*y;
-        }
-        raw.push_back(pose);
-        if(perspective){
-            double a=std::cos(angle)*std::exp(scale),b=std::sin(angle)*std::exp(scale);
-            Matrix m(a,-b/aspect,x/aspect,b*aspect,a,y,0,0,1);
-            if(h.size()==8)for(int j=0;j<8;++j)m.val[j]=h[j].toDouble();
-            Matrix next=m*acc;
-            Quad q;
-            double det=std::abs(cv::determinant(next));
-            if(reset || !(det>=.05 && det<=20 && std::abs(next(2,2))>=.2) || !project(next,q)){
-                next=Matrix::eye();q=unit;reset=true;
-            }
-            acc=next*(1./next(2,2));frames.push_back(acc);
-            upper.emplace_back(q[0].x,q[0].y,q[1].x,q[1].y);
-            lower.emplace_back(q[3].x,q[3].y,q[2].x,q[2].y);
-        }
-        steps.push_back({time,steps.empty()?0:steps.back().segment+int(reset),strength(opts,time)});
+        if(!parsed.empty() && time<=parsed.back().time)throw QString("Invalid motion timestamps.");
+        parsed.push_back({time,s["segment"].toInt(),s["dx"].toDouble(),s["dy"].toDouble(),
+            s["x"].toDouble(),s["y"].toDouble(),s["angle"].toDouble(),s["logScale"].toDouble(),s["homography"].toArray()});
     }
-    if(steps.empty())throw QString("No motion data.");
+    if(parsed.empty())throw QString("No motion data.");
+    raw.assign(parsed.size(),Pose{});
+    Matrix acc=Matrix::eye();
+    for(size_t start=0,end=0;start<parsed.size();start=end){
+        ++end;
+        while(end<parsed.size() && parsed[end].seg==parsed[start].seg)++end;
+        std::vector<double> medAng(end-start,0),medSc(end-start,0),devAng,devSc;
+        if(!translation){
+            for(size_t i=start+1;i<end;++i){
+                size_t lo=std::max(start+1,i>=4?i-4:start+1),hi=std::min(end-1,i+4);
+                std::vector<double> va,vs;
+                for(size_t j=lo;j<=hi;++j){va.push_back(parsed[j].angle);vs.push_back(parsed[j].scale);}
+                medAng[i-start]=medianOf(va);medSc[i-start]=medianOf(vs);
+                devAng.push_back(std::abs(parsed[i].angle-medAng[i-start]));
+                devSc.push_back(std::abs(parsed[i].scale-medSc[i-start]));
+            }
+        }
+        const double madAng=std::max(0.0010,1.4826*medianOf(devAng));
+        const double madSc=std::max(0.0012,1.4826*medianOf(devSc));
+        Pose pose{};
+        for(size_t i=start;i<end;++i){
+            const auto& s=parsed[i];
+            bool reset=(i==start);
+            double ux=s.x,uy=s.y,ua=s.angle,us=s.scale;
+            if(reset){pose={};}
+            else if(translation){pose[0]-=s.dx;pose[1]-=s.dy;}
+            else{
+                double ma=medAng[i-start],ms=medSc[i-start];
+                double ca=std::clamp(s.angle,ma-2.2*madAng,ma+2.2*madAng);
+                double cs=std::clamp(s.scale,ms-2.2*madSc,ms+2.2*madSc);
+                double disc=std::hypot(s.x-s.dx,s.y-s.dy);
+                double trust=disc<=0.0010?1.0:1.0/(1.0+std::pow((disc-0.0010)/0.0010,2));
+                if(s.h.empty())trust*=0.2;
+                ux=s.dx+trust*(s.x-s.dx);uy=s.dy+trust*(s.y-s.dy);
+                ua=ma+trust*(ca-ma);us=ms+trust*(cs-ms);
+                pose[2]-=ua;pose[3]-=us;
+                double a=std::cos(pose[2])*std::exp(pose[3]),b=std::sin(pose[2])*std::exp(pose[3]);
+                pose[0]-=a*ux-b*uy;pose[1]-=b*ux+a*uy;
+            }
+            raw[i]=pose;
+            if(perspective){
+                double a=std::cos(ua)*std::exp(us),b=std::sin(ua)*std::exp(us);
+                Matrix m(a,-b/aspect,ux/aspect,b*aspect,a,uy,0,0,1);
+                if(s.h.size()==8)for(int j=0;j<8;++j)m.val[j]=s.h[j].toDouble();
+                Matrix next=m*acc;
+                Quad q;
+                double det=std::abs(cv::determinant(next));
+                if(reset || !(det>=.05 && det<=20 && std::abs(next(2,2))>=.2) || !project(next,q)){
+                    next=Matrix::eye();q=unit;reset=true;
+                }
+                acc=next*(1./next(2,2));frames.push_back(acc);
+                upper.emplace_back(q[0].x,q[0].y,q[1].x,q[1].y);
+                lower.emplace_back(q[3].x,q[3].y,q[2].x,q[2].y);
+            }
+            steps.push_back({s.time,steps.empty()?0:steps.back().segment+int(reset),strength(opts,s.time)});
+        }
+    }
     int n=int(steps.size());
     if(opts["optimizePath"].toBool())for(int i=0,end=0;i<n;i=end){
         ++end;while(end<n && steps[end].segment==steps[i].segment)++end;
@@ -317,15 +380,16 @@ QJsonObject analysis::stabilize(const Request& r,std::function<void(int)> report
             steps[j].weight*=k*k*(3-2*k);
         }
     }
-    auto safe=opts;
-    if(uncertain>std::max(3,n/20))safe["optimizePath"]=false;
-    auto target=targets(raw,steps,safe,aspect,false);
+    auto target=targets(raw,steps,opts,aspect,false);
     if(perspective){upper=targets(upper,steps,opts,aspect,true);lower=targets(lower,steps,opts,aspect,true);}
     QJsonArray samples;
     std::vector<Quad> corners;
-    const double retainedMin=std::max(0.25,std::min(1.0,opts["croppingRatio"].toDouble()));
+    const double retainedMin=std::max(0.25,std::min(1.0,1.0-std::clamp(opts["croppingRatio"].toDouble(),0.,1.)));
     double zoom=1,cap=1.0/retainedMin;
     bool automatic=opts["autoZoom"].toBool();
+    std::vector<double> amounts(n,1.0);
+    std::vector<Quad> rawWarps(n);
+    std::vector<char> hasWarp(n,0);
     for(int i=0;i<n;++i){
         check();
         auto d=(raw[i]-target[i])*steps[i].weight;
@@ -336,10 +400,8 @@ QJsonObject analysis::stabilize(const Request& r,std::function<void(int)> report
             return Pose((u*v[0]+w*v[1])/aspect,u*v[1]-w*v[0],std::cos(v[2])*std::exp(v[3]),std::sin(v[2])*std::exp(v[3]));
         };
         auto quad=[&](Pose p){return rigid(p[0],p[1],p[2],p[3],aspect);};
-        auto p=apply(1);
-        Quad q=quad(p);
-        bool useWarp=false;
-        if(perspective) {
+        Quad q=quad(apply(1));
+        if(perspective){
             const auto& t=upper[i];const auto& b=lower[i];
             cv::Point2f src[4]={{-.5,-.5},{.5,-.5},{.5,.5},{-.5,.5}};
             cv::Point2f dst[4]={{float(t[0]),float(t[1])},{float(t[2]),float(t[3])},{float(b[2]),float(b[3])},{float(b[0]),float(b[1])}};
@@ -347,21 +409,39 @@ QJsonObject analysis::stabilize(const Request& r,std::function<void(int)> report
             Quad candidate;
             if(project(m*frames[i].inv(),candidate)){
                 candidate=limitDistortion(blend(candidate,steps[i].weight),aspect);
-                if(needed(candidate)<1e9){useWarp=true;q=candidate;}
+                if(needed(candidate)<1e9){hasWarp[i]=1;rawWarps[i]=q=candidate;}
             }
         }
         if(automatic && needed(q)>cap){
             double lo=0,hi=1;
             for(int j=0;j<14;++j){
                 double mid=.5*(lo+hi);
-                if(needed(useWarp?blend(q,mid):quad(apply(mid)))<=cap)lo=mid;else hi=mid;
+                if(needed(hasWarp[i]?blend(q,mid):quad(apply(mid)))<=cap)lo=mid;else hi=mid;
             }
-            if(useWarp)q=blend(q,lo);
-            else {p=apply(lo);q=quad(p);}
+            amounts[i]=lo;
         }
+    }
+    if(automatic){
+        auto rawAmounts=amounts;
+        for(int i=0;i<n;++i){
+            int lo=std::max(0,i-3),hi=std::min(n-1,i+3);
+            double wsum=0,asum=0;
+            for(int j=lo;j<=hi;++j)if(steps[j].segment==steps[i].segment){
+                double d=double(j-i),k=std::exp(-.5*d*d/2.25);
+                wsum+=k;asum+=rawAmounts[j]*k;
+            }
+            if(wsum>0)amounts[i]=std::min(rawAmounts[i],asum/wsum);
+        }
+    }
+    for(int i=0;i<n;++i){
+        auto d=(raw[i]-target[i])*(steps[i].weight*amounts[i]);
+        double u=std::cos(raw[i][2]-d[2])*std::exp(d[3]-raw[i][3]);
+        double w=std::sin(raw[i][2]-d[2])*std::exp(d[3]-raw[i][3]);
+        Pose p((u*d[0]+w*d[1])/aspect,u*d[1]-w*d[0],std::cos(d[2])*std::exp(d[3]),std::sin(d[2])*std::exp(d[3]));
+        Quad q=hasWarp[i]?blend(rawWarps[i],amounts[i]):rigid(p[0],p[1],p[2],p[3],aspect);
         if(automatic)zoom=std::max(zoom,needed(q));
         QJsonObject sample{{"time",steps[i].time},{"x",p[0]},{"y",p[1]},{"a",p[2]},{"b",p[3]}};
-        if(useWarp){
+        if(hasWarp[i]){
             QJsonObject warp;
             for(int j=0;j<4;++j)warp[names[j]]=QJsonArray{q[j].x,q[j].y};
             sample["quad"]=warp;

@@ -74,25 +74,26 @@ int main(int argc,char** argv) {
         qInfo()<<mode<<"mean frame change"<<change;
         VERIFY(change<before*.6);
     }
-    // Verify DaVinci-aligned Cropping Ratio ceiling on fast-jitter clip (~6.7% shake -> max zoom ~1.074).
+    // Verify Cropping Ratio ceiling on fast-jitter clip (~6.7% shake -> max zoom ~1.074).
+    // Higher Cropping Ratio allows more cropping (0.00 = no crop, 0.04 = up to 4% crop, 0.50 = up to 50% crop).
     {
+        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",0.00},{"autoZoom",true}});finish();
+        const double zoom00=path()["zoom"].toDouble();
+        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",0.04},{"autoZoom",true}});finish();
+        const double zoom04=path()["zoom"].toDouble();
         e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",0.50},{"autoZoom",true}});finish();
         const double zoom50=path()["zoom"].toDouble();
-        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",0.96},{"autoZoom",true}});finish();
-        const double zoom96=path()["zoom"].toDouble();
-        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",1.00},{"autoZoom",true}});finish();
-        const double zoom100=path()["zoom"].toDouble();
-        qInfo()<<"Fast-jitter Cropping Ratio zooms (0.50 / 0.96 / 1.00):"<<zoom50<<zoom96<<zoom100;
+        qInfo()<<"Fast-jitter Cropping Ratio zooms (0.00 / 0.04 / 0.50):"<<zoom00<<zoom04<<zoom50;
+        VERIFY(std::abs(zoom00-1.0)<1e-3);
+        VERIFY(zoom04<=1.0/0.96+1e-3 && zoom04>zoom00+0.01 && zoom04<zoom50-0.01);
         VERIFY(zoom50>1.06);
-        VERIFY(zoom96<=1.0/0.96+1e-3 && zoom96<zoom50-0.01);
-        VERIFY(std::abs(zoom100-1.0)<1e-3);
         // Verify rapid back-to-back adjust calls preserve earlier parameters and never drop the latest value.
         e.stabilize("adjust",{{"smooth",0.65}});
-        e.stabilize("adjust",{{"croppingRatio",0.95}});
+        e.stabilize("adjust",{{"croppingRatio",0.05}});
         finish();
         auto rapid=path()["settings"].toMap();
         VERIFY(std::abs(rapid["smooth"].toDouble()-0.65)<1e-6);
-        VERIFY(std::abs(rapid["croppingRatio"].toDouble()-0.95)<1e-6);
+        VERIFY(std::abs(rapid["croppingRatio"].toDouble()-0.05)<1e-6);
         // Restore normal settings for remaining tests.
         e.stabilize("adjust",{{"mode","Similarity"},{"strength",0.95},{"smooth",0.25},{"croppingRatio",0.50},{"autoZoom",true}});finish();
     }
@@ -109,17 +110,17 @@ int main(int argc,char** argv) {
         auto hzoom=[&]{return h.clips().first().toMap()["stabilization"].toMap()["zoom"].toDouble();};
         h.stabilize("start",{{"mode","Similarity"},{"smooth",0.25},{"croppingRatio",0.50},{"strength",1.0},{"autoZoom",true}});hfinish();
         const double z50=hzoom();
+        h.stabilize("adjust",{{"croppingRatio",0.00}});hfinish();
+        const double z00=hzoom();
+        h.stabilize("adjust",{{"croppingRatio",0.10}});hfinish();
+        const double z10=hzoom();
         h.stabilize("adjust",{{"croppingRatio",0.25}});hfinish();
         const double z25=hzoom();
         h.stabilize("adjust",{{"croppingRatio",0.75}});hfinish();
         const double z75=hzoom();
-        h.stabilize("adjust",{{"croppingRatio",0.90}});hfinish();
-        const double z90=hzoom();
-        h.stabilize("adjust",{{"croppingRatio",1.00}});hfinish();
-        const double z100=hzoom();
-        qInfo()<<"Handheld Cropping Ratio sweep (0.25/0.50/0.75/0.90/1.00):"<<z25<<z50<<z75<<z90<<z100;
-        VERIFY(z25>z50 && z50>z75 && z75>z90 && z90>z100);
-        VERIFY(z75<=1.0/0.75+1e-3 && z90<=1.0/0.90+1e-3 && std::abs(z100-1.0)<1e-3);
+        qInfo()<<"Handheld Cropping Ratio sweep (0.00/0.10/0.25/0.50/0.75):"<<z00<<z10<<z25<<z50<<z75;
+        VERIFY(z00<z10 && z10<z25 && z25<z50 && z50<z75);
+        VERIFY(std::abs(z00-1.0)<1e-3 && z10<=1.0/0.90+1e-3 && z25<=1.0/0.75+1e-3);
         h.stabilize("adjust",{{"croppingRatio",0.50},{"smooth",0.00}});hfinish();
         const double zs0=hzoom();
         h.stabilize("adjust",{{"smooth",0.25}});hfinish();
@@ -134,6 +135,35 @@ int main(int argc,char** argv) {
         const double zL1=hzoom();
         qInfo()<<"Handheld L1 off vs on zoom:"<<zNoL1<<zL1;
         VERIFY(std::abs(zL1-zNoL1)>0.002);
+    }
+    // Verify burned-in static high-contrast overlay (captions/watermark) does not hijack Similarity tracking.
+    {
+        ffmpeg({"-f","lavfi","-i","testsrc2=size=384x232:rate=30:duration=3,trim=end_frame=1,loop=loop=89:size=1:start=0,setpts=N/30/TB",
+            "-f","lavfi","-i","testsrc=size=280x34:rate=30:duration=3,trim=end_frame=1,loop=loop=89:size=1:start=0,setpts=N/30/TB,eq=contrast=3",
+            "-filter_complex","[0:v]crop=320:180:32+9*sin(1.4*n):26+7*cos(1.4*n)[bg];[bg][1:v]overlay=20:138[v]",
+            "-map","[v]","-c:v","libx264",file("burned_overlay.mp4")});
+        Editor o;o.frameSize(320,180);
+        o.importFiles({url("burned_overlay.mp4")});wait([&]{return !o.importing();});
+        VERIFY(o.add(0,0,1,0));
+        int oid=o.clips().first().toMap()["id"].toInt();
+        o.select(oid,false);
+        o.stabilize("start",{{"mode","Similarity"},{"smooth",0.45},{"croppingRatio",0.50},{"strength",1.0},{"autoZoom",true}});
+        wait([&]{return o.analysis()["count"].toInt()==0;});
+        VERIFY(o.analysis()["cameraError"].toString().isEmpty());
+        o.exportTo(url("burned_stab.mp4"),false,{});
+        wait([&]{return !o.exporting();});
+        auto upperJitter=[&](QString name){
+            auto raw=ffmpeg({"-i",file(name),"-vf","crop=220:96:50:16,format=gray","-f","rawvideo","-"});
+            const int stride=220*96;
+            VERIFY(raw.size()>=70*stride);
+            double change=0;
+            for(int j=15*stride;j<70*stride;++j)change+=std::abs(int(uchar(raw[j]))-int(uchar(raw[j-stride])));
+            return change/(55*stride);
+        };
+        const double rawUpper=upperJitter("burned_overlay.mp4");
+        const double stabUpper=upperJitter("burned_stab.mp4");
+        qInfo()<<"Burned-overlay upper-scene jitter before/after:"<<rawUpper<<stabUpper;
+        VERIFY(rawUpper>3.0 && stabUpper<rawUpper*0.45);
     }
     auto key=e.strengthKey(id,30);
     VERIFY(!key.isEmpty() && !key["has"].toBool());

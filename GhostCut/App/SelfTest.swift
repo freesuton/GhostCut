@@ -3834,7 +3834,7 @@ extension SelfTest {
         let translation = try solve(.init(mode: .translation))
         let off = try solve(.init(strength: 0))
         let lock = try solve(.init(cameraLock: true, autoZoom: false))
-        let uncropped = try solve(.init(croppingRatio: 1))
+        let uncropped = try solve(.init(croppingRatio: 0))
         guard translation.samples.allSatisfy({ $0.a == 1 && $0.b == 0 }),
               off.zoom == 1, off.samples.allSatisfy({ $0.x == 0 && $0.y == 0 && $0.a == 1 && $0.b == 0 }),
               lock.zoom == 1, uncropped.zoom == 1 else { throw TranslationStabilizer.Failure.decode }

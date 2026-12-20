@@ -47,14 +47,19 @@ void refineAxis(const double *times, const double *raw, double *values, int coun
             rows.push_back({c,w,i,k});
         }
     }
+    std::vector<double> smoothRaw(count);
+    for (int i=0; i<count; ++i) {
+        smoothRaw[i] = 0.25 * raw[std::max(0, i-1)] + 0.50 * raw[i] + 0.25 * raw[std::min(count-1, i+1)];
+    }
     for (int pass=0; pass<10; ++pass) {
         for (int i=0; i<count; ++i) {
-            // Soft crop constraint pulls the trajectory toward the source before
-            // the exact four-corner fit limits the final warp.
-            double extra=std::max(0.,std::abs(values[i]-raw[i])-budget);
-            double pull=std::min(40.,extra/(budget+1e-4)*8.);
-            matrix[i]={1+pull,0,0,0};
-            rhs[i]=guide[i]+pull*raw[i];
+            // Soft crop constraint pulls smoothly toward the clamped trajectory (never raw
+            // 1-frame jitter) before the exact four-corner fit limits the final warp.
+            double clamped = std::clamp(guide[i], smoothRaw[i] - budget, smoothRaw[i] + budget);
+            double extra = std::max(0., std::abs(values[i] - smoothRaw[i]) - budget);
+            double pull = std::min(12., extra / (budget + 1e-3) * 4.);
+            matrix[i] = {1 + pull, 0, 0, 0};
+            rhs[i] = guide[i] + pull * clamped;
         }
         for (auto &row : rows) {
             double d=0;

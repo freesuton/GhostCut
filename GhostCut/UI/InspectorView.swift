@@ -4063,7 +4063,7 @@ private struct StabilizationSection: View {
                     )).toggleStyle(.checkbox).disabled(draft.cameraLock)
                         .help("Reduce jitter and smooth changes in camera speed.")
                     parameter("Cropping Ratio", \.croppingRatio).disabled(!draft.autoZoom)
-                        .help("Higher values preserve more of the frame by limiting automatic zoom.")
+                        .help("Higher values allow more cropping and stronger stabilization.")
                     parameter("Smooth", \.smooth).disabled(draft.cameraLock)
                     if draft.keys?.isEmpty != false { parameter("Strength", \.strength) }
                     if let path, path.motion != nil {

@@ -120,7 +120,7 @@ extension CameraMotion {
         let weights = local.confidenceWeights(settings)
         let top = try local.targets(upper, settings, cornerAxes: true), bottom = try local.targets(lower, settings, cornerAxes: true)
         var samples = fallback.samples
-        let cap = 1.0 / max(0.25, min(1.0, settings.croppingRatio))
+        let cap = 1.0 / max(0.25, min(1.0, 1.0 - max(0, min(1, settings.croppingRatio))))
         var zoom = 1.0
         for i in frames.indices {
             if i.isMultiple(of: 100) { try Task.checkCancellation() }
