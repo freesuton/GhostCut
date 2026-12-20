@@ -1,4 +1,5 @@
 #include "Workspace.h"
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -35,11 +36,44 @@ int main(int argc,char** argv) {
         CHECK(e->clips().size()==4);
         CHECK(bridge.save(QUrl::fromLocalFile(app.arguments()[2])));
         bridge.newTab();
-        bridge.editor()->action("Marker",15);
-        CHECK(bridge.editor()->addTitle(0)==0);
-        int id=bridge.editor()->clips()[0].toMap()["id"].toInt();
-        bridge.editor()->setTitle(id,{{"string","中文标题"},{"outline.on",true},{"shadow.on",true}});
+        auto* rich=bridge.editor();
+        rich->action("Marker",15);
+        rich->setHDR(true);
+        rich->renameTrack(1,"主轨");
+        rich->trackAction(-2,"Duck",-1);
+        rich->trackAction(-2,"DuckDB",-15);
+        CHECK(rich->addTitle(0)==0);
+        int id=rich->clips()[0].toMap()["id"].toInt();
+        rich->setTitle(id,{{"string","中文标题"},{"outline.on",true},{"shadow.on",true},{"tracking",8}});
+        rich->addSolid(30);
+        int solidID=rich->clips().last().toMap()["id"].toInt();
+        rich->select(solidID,false);
+        rich->effect(false,"color",{{"color",QColor(40,120,200)}});
+        rich->effect(false,"mask",{{"width",0.5},{"corners",20}});
+        rich->effect(false,"dropShadow",{{"blur",12},{"distance",6}});
+        rich->applyTransform({{"scale",1.5},{"x",0.1},{"y",-0.05}});
+        rich->range(5,true);rich->range(120,false);
+        // Also exercise Windows-authored dotted Hue/Saturation, cleared Look, Levels, EQ on the split clips.
+        bridge.select(0);
+        auto* splitEd=bridge.editor();
+        int v0=splitEd->clips()[0].toMap()["id"].toInt();
+        int a0=splitEd->clips()[1].toMap()["id"].toInt();
+        splitEd->select(v0,false);
+        splitEd->effect(false,"hueSaturation",{{"shifts.master.saturation",15},{"shifts.reds.hue",-12}});
+        splitEd->effect(false,"grade",{{"look",""},{"exposure",0.4}});
+        splitEd->select(a0,false);
+        splitEd->effect(true,"eq",{{"cutRumble",true},{"bass",3}});
+        CHECK(bridge.save(QUrl::fromLocalFile(app.arguments()[2]+".win-edited.ghostcut")));
+        bridge.select(1);
         CHECK(bridge.save(QUrl::fromLocalFile(app.arguments()[2]+".empty.ghostcut")));
+        return 0;
+    }
+    if (argc==4 && app.arguments()[1]=="--reopen") {
+        Workspace verify;
+        CHECK(verify.open(QUrl::fromLocalFile(app.arguments()[2])));
+        CHECK(!verify.editor()->restricted() && verify.editor()->hdr());
+        CHECK(verify.open(QUrl::fromLocalFile(app.arguments()[3])));
+        CHECK(!verify.editor()->restricted() && verify.editor()->clips().size()==4);
         return 0;
     }
     QTemporaryDir temp;
@@ -336,6 +370,58 @@ int main(int argc,char** argv) {
         e->select(-1,false);
         e->closeGaps(0,-1,true);
         CHECK(!e->hasGap(1,26));
+    }
+    {
+        // Phase 7.7: cross-OS backslash relativePath, hiddenMedia rebasing on folder move, and .cube LUT relocation.
+        auto xsrc=base+"/xplatform-mac";
+        auto xdest=base+"/xplatform-win";
+        CHECK(QDir().mkpath(xsrc+"/Footage"));
+        CHECK(QDir().mkpath(xsrc+"/LUTs"));
+        CHECK(QFile::copy(dest+"/new.mp4",xsrc+"/Footage/Keep.mp4"));
+        CHECK(QFile::copy(dest+"/new.mp4",xsrc+"/Footage/Hidden.mp4"));
+        QFile lut(xsrc+"/LUTs/warm.cube");
+        CHECK(lut.open(QIODevice::WriteOnly));
+        lut.write("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+        lut.close();
+        {
+            Workspace w(base+"/xbuild");
+            auto* e=w.editor();
+            e->importFolder(url(xsrc+"/Footage"));
+            wait([&]{return !e->importing();});
+            CHECK(e->assets().size()==2);
+            int hiddenIdx=e->assets()[0].toMap()["name"].toString()=="Hidden"?0:1;
+            int keepIdx=1-hiddenIdx;
+            CHECK(e->add(keepIdx,0,1,0));
+            e->select(e->clips().first().toMap()["id"].toInt(),false);
+            e->loadLook(url(xsrc+"/LUTs/warm.cube"));
+            e->removeMedia(hiddenIdx,"");
+            CHECK(w.save(url(xsrc+"/cross.ghostcut")));
+        }
+        // Move entire directory and simulate Windows-style backslash relativePath inside JSON.
+        CHECK(QDir().rename(xsrc,xdest));
+        auto xdoc=read(xdest+"/cross.ghostcut");
+        auto xp=xdoc["project"].toObject();
+        auto xassets=xp["assets"].toArray();
+        auto xa0=xassets[0].toObject();
+        xa0["path"]="C:\\OldHost\\Footage\\Keep.mp4";
+        xa0["relativePath"]="Footage\\Keep.mp4";
+        xassets[0]=xa0;
+        xp["assets"]=xassets;
+        xdoc["project"]=xp;
+        write(xdest+"/cross.ghostcut",xdoc);
+        {
+            Workspace w(base+"/xopen");
+            CHECK(w.open(url(xdest+"/cross.ghostcut")));
+            auto* e=w.editor();
+            CHECK(!e->restricted() && !e->missing());
+            CHECK(e->assets().size()==1);
+            auto resolvedLook=e->clips().first().toMap()["effects"].toMap()["grade"].toMap()["look"].toString();
+            CHECK(resolvedLook==xdest+"/LUTs/warm.cube");
+            // Reloading the relocated folder must NOT resurrect Hidden.mp4 because hiddenMedia was rebased.
+            e->reloadFolder(xdest+"/Footage");
+            wait([&]{return !e->importing();});
+            CHECK(e->assets().size()==1);
+        }
     }
     std::cout<<"Project OK\n";
 }

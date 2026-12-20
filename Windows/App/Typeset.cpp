@@ -62,7 +62,12 @@ QJsonObject typeset::patch(QJsonObject base,const QVariantMap& changes) {
         if (key.contains('.')) {
             auto group=key.section('.',0,0);
             auto sub=base[group].toObject();
-            if (sub.isEmpty()) sub=group=="shadow"?shadowDefaults():QJsonObject{{"on",true},{"width",6},{"color",black}};
+            if (sub.isEmpty()) {
+                if (group=="shadow") sub=shadowDefaults();
+                else if (group=="outline") sub=QJsonObject{{"on",true},{"width",6},{"color",black}};
+                else if (QStringList{"master","reds","yellows","greens","cyans","blues","magentas"}.contains(group))
+                    sub=QJsonObject{{"hue",0},{"saturation",0},{"lightness",0}};
+            }
             base[group]=patch(sub,{{key.section('.',1),it.value()}});
         } else if (key.endsWith("Color") || key=="color") {
             QColor c=it.value().value<QColor>();

@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 1 工作区与素材 | UI/Theme、ContentView、LibraryView、PreviewView、InspectorView，Model/Workspace、SourcePreview | 空状态、面板比例、搜索、悬停、选中、源视频定位、预览缩放与播放 | 已实现部分，待 Windows 实机对照 |
 | 2 时间轴与基础输出 | UI/TimelinePanel、TimelineLayout、TimelineCanvas，Model/EditorModel、Project，App/Shortcuts，Engine/Exporter | 轨道、插入、修剪、联动、分割、标记、快捷键、淡入淡出、导出 | 已实现部分，待 Windows 实机对照 |
-| 3 工程与工作区 | Model/Project、Workspace、MediaFolders，UI/TabStrip、SettingsView | 双向打开和保存、旧工程、缺失媒体重连、文件夹、多个标签页、恢复和首选项 | 已提供测试版，待 Windows 实机对照 |
+| 3 工程与工作区 | Model/Project、Workspace、MediaFolders，UI/TabStrip、SettingsView | 双向打开和保存、旧工程、缺失媒体重连、文件夹、多个标签页、恢复和首选项 | 0.7.8 已完成双向 Codable 往返、跨平台路径/隐藏媒体/LUT 迁移自动化验证，待真实 Mac App 与 Windows 实机对照 |
 | 3.1 时间轴与序列 | UI/TimelinePanel、TimelineCanvas、InspectorView、ExportSheet，Model/EditorModel、Project，App/Shortcuts | 缩放滚动、轨道名、剪贴板、波纹裁剪、入出点、范围导出、帧率 | 已接入基础剪辑子集，待 Windows 实机对照 |
 | 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 0.7.7 已对齐 10 位 HLG 预览、Mac 调色与色调映射数学、Rec.709/HLG 色彩标记与 FCPXML 1.10 结构，物理 HDR 屏幕与显卡实机仍待对照 |
 | 5 防抖和音频分离 | Engine/Stabilization、AudioSeparation，UI/InspectorView、TimelineCanvas | 三种模式、分析与取消、剪裁重分析、缓存、仅人声或背景、还原、右键菜单 | 0.5.0 开发版已接入，待 Windows 实机验证 |
@@ -166,3 +166,9 @@
 - **导出色彩信令完整化**：SDR 导出与预览显式写入 `bt709` 色彩原色/传递函数/矩阵与 `tv` 范围标记，HDR 导出在硬件和软件编码下统一写入 `bt2020` / `arib-std-b67` / `bt2020nc` / `tv` 标记。
 - **FCPXML 1.10 结构完全对齐 Mac**：[Interchange.cpp](App/Interchange.cpp) 按 Mac `FCPXMLExporter.swift` 重写——V1 作为主故事线 `<spine>`、同步关联音视频合并为单一 `<asset-clip>` 避免双轨重音、V2+ 与独立音频按片段局部偏移挂载为连接片段、补齐 `<transition>` / 独立素材 `<format>` / 音频声道采样率属性 / 标题 `fontColor` / 静音 `-96dB` / 约分有理数时间，同时保留选区导出与变速曲线分段 `<timeMap>`。
 - **实机待验**：Windows 11 物理 HDR 显示器上的实际亮度/色域呈现、NVIDIA/Intel/AMD 10 位 HEVC 硬件编码表现，以及导出 `.fcpxml` 在 Final Cut Pro 与 DaVinci Resolve 中的真实导入验收。
+
+## Phase 7.7 · Dev 0.7.8
+
+- **消除 Windows → Mac Swift 解码隐患**：修复 [Typeset.cpp](App/Typeset.cpp) 中点号嵌套路径写入非 `shadow`/`outline` 字段（如 `shifts.master.saturation`）时混入多余键导致 Mac Swift `JSONDecoder` 报错的问题；[Project.cpp](App/Project.cpp) 保存时对 `mask`、`greenScreen`、`dropShadow`、`levels`、`eq` 与 `hueSaturation.shifts` 自动补齐 Swift 必填字段，并在 `grade.look` 为空时移除该键以对应 Mac 的 `nil`。
+- **跨平台目录、隐藏媒体与外部 LUT 迁移**：双端（Windows [Project.cpp](App/Project.cpp) 与 Mac `GhostCut/Model/Project.swift`）在解析 `relativePath` 时统一兼容 `\` 与 `/` 分隔符；当引用目录随工程跨平台移动时，自动重映射 `hiddenMedia` 路径前缀以防已隐藏素材重现；外部 `.cube` LUT 保存时自动写入 `lookRelativePath`，跨设备移动工程目录时自动重连。
+- **完整双向往返测试**：扩展 [mac_roundtrip.py](Tests/mac_roundtrip.py) 与 [project.cpp](Tests/project.cpp) 覆盖 **Mac → Windows 编辑 → Mac Swift 解码 → Windows 重开** 全闭环（含音轨避让 `duckUnder`、Magic 历史 `magicHistory`、`reversedFrom`、Windows 新建富工程含 HDR/标题/纯色/遮罩/阴影/点号 `Hue/Saturation`/清空 `look`/均衡器，以及跨系统目录移动 + 反斜杠 `relativePath` + `hiddenMedia` + `.cube` LUT 重连）。

@@ -415,7 +415,11 @@ void Editor::effect(bool audio,QString group,QVariantMap patch) {
             if(!accepts(c,group))continue;
             if(obj.empty())obj=fx::defaults(group);
             if(patch.isEmpty())fx.remove(group);
-            else fx[group]=typeset::patch(obj,patch);
+            else {
+                auto merged=typeset::patch(obj,patch);
+                if(group=="grade" && merged.contains("look") && merged["look"].toString().isEmpty()) merged.remove("look");
+                fx[group]=merged;
+            }
         }
         c.effects=typeset::pack(fx);
     }

@@ -491,12 +491,12 @@ extension Project {
         var found = 0
         // A folder brought in whole, moved along with the project: everything in it moves with it.
         for f in folders ?? [] where !FileManager.default.fileExists(atPath: f.path) {
-            guard let rel = f.relativePath else { continue }
+            guard let rel = f.relativePath?.replacingOccurrences(of: "\\", with: "/") else { continue }
             let candidate = projectDir.appendingPathComponent(rel).standardizedFileURL.path
             if MediaFolder.isFolder(candidate) { movePaths(from: f.path, to: candidate) }
         }
         for i in assets.indices where !FileManager.default.fileExists(atPath: assets[i].path) {
-            guard let rel = assets[i].relativePath else { continue }
+            guard let rel = assets[i].relativePath?.replacingOccurrences(of: "\\", with: "/") else { continue }
             let candidate = projectDir.appendingPathComponent(rel).standardizedFileURL.path
             if FileManager.default.fileExists(atPath: candidate) {
                 assets[i].path = candidate

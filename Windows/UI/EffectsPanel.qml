@@ -92,7 +92,7 @@ ColumnLayout {
                     readonly property string look:section.fx.look||"None"
                     options:panel.looks.concat(["Load .cube…"]).concat(panel.looks.includes(look)?[]:[look.split("/").pop()])
                     current:panel.looks.includes(look)?panel.looks.indexOf(look):options.length-1
-                    onPick:i=>{if(i===panel.looks.length)cubeFile.open();else if(i<panel.looks.length)section.set("look",i?panel.looks[i]:"")}
+                    onPick:i=>{if(i===panel.looks.length)cubeFile.open();else if(i<panel.looks.length)section.set("look",i?panel.looks[i]:null)}
                 }
                 Choice {
                     visible:section.key==="eq";label:"Preset"

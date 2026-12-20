@@ -28,8 +28,12 @@ swift += camera[:camera.index("    // Inverse poses")] + "}\n"
 swift += perspective[perspective.index("struct WarpQuad"):perspective.index("    func projected")] + "}\n"
 swift += translation[translation.index("struct TranslationStabilization"):translation.index("    func covers")] + "}\n"
 swift += """
-struct Unused: Codable, Hashable {}
-enum MagicHistory { typealias Entry = Unused }
+struct MagicEntry: Codable, Hashable {
+    var text: String
+    var tab: String
+    var date: Date
+}
+enum MagicHistory { typealias Entry = MagicEntry }
 
 var project = Project()
 let original = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -39,6 +43,9 @@ if !FileManager.default.fileExists(atPath: result.path) {
     project.inPoint = 0.4
     project.outPoint = 1.6
     project.videoTracks[0].name = "主画面"
+    project.audioTracks[1].duckUnder = project.audioTracks[0].id
+    project.audioTracks[1].duckDB = -14
+    project.magicHistory = [MagicEntry(text: "Make a highlight cut", tab: "claude", date: Date(timeIntervalSinceReferenceDate: 700000000))]
     let asset = MediaAsset(path: "/missing/旅行.mp4", name: "旅行.mp4", kind: .video,
                            duration: 2, width: 320, height: 180, fps: 25, hasAudio: true)
     let originalAsset = MediaAsset(path: "/missing/原片.mp4", name: "原片.mp4", kind: .video,
@@ -79,10 +86,24 @@ if !FileManager.default.fileExists(atPath: result.path) {
 } else {
     let empty = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: URL(fileURLWithPath: result.path + ".empty.ghostcut"))).project
     precondition(empty.markers?.first?.time == 0.5 && empty.videoTracks.count == 2)
-    precondition(empty.clips.first?.kind == .text && empty.clips.first?.text.string == "中文标题" && empty.clips.first?.text.outline?.on == true)
+    precondition(empty.isHDR && empty.videoTracks[0].name == "主轨")
+    precondition(empty.audioTracks[1].duckUnder == empty.audioTracks[0].id && empty.audioTracks[1].duckDB == -15)
+    precondition(empty.clips.first?.kind == .text && empty.clips.first?.text.string == "中文标题" && empty.clips.first?.text.outline?.on == true && empty.clips.first?.text.tracking == 8)
+    let solid = empty.clips.first { $0.kind == .solid }!
+    precondition(solid.mask?.width == 0.5 && solid.dropShadow?.blur == 12 && solid.transform?.scale == 1.5)
+    let winEdited = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: URL(fileURLWithPath: result.path + ".win-edited.ghostcut"))).project
+    precondition(winEdited.clips[0].hueSaturation?.shifts[.master]?.saturation == 15 && winEdited.clips[0].hueSaturation?.shifts[.reds]?.hue == -12)
+    precondition(winEdited.clips[0].grade?.look == nil && winEdited.clips[0].grade?.exposure == 0.4)
+    precondition(winEdited.clips[1].eq?.cutRumble == true && winEdited.clips[1].eq?.bass == 3)
+    precondition(winEdited.magicHistory?.first?.text == "Make a highlight cut")
+    // Re-encode both Windows-authored documents with Swift JSONEncoder so Windows can verify reopening them.
+    try JSONEncoder().encode(SavedDocument(project: empty)).write(to: URL(fileURLWithPath: result.path + ".mac-rich.ghostcut"))
+    try JSONEncoder().encode(SavedDocument(project: winEdited)).write(to: URL(fileURLWithPath: result.path + ".mac-edited.ghostcut"))
     let before = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: original)).project
     let after = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: result)).project
     precondition(after.captions == before.captions && after.captionFixes == before.captionFixes && after.clips[3].captioned == true)
+    precondition(after.magicHistory == before.magicHistory)
+    precondition(after.audioTracks[1].duckUnder == before.audioTracks[1].duckUnder && after.audioTracks[1].duckDB == -14)
     precondition(after.inPoint == 0.4 && after.outPoint == 1.6)
     precondition(after.hdr == true && after.clips[2].grade == before.clips[0].grade)
     precondition(after.clips[2].mask == before.clips[0].mask && after.clips[2].greenScreen == before.clips[0].greenScreen)
@@ -115,3 +136,4 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["swiftc", source, "-o", harness], check=True)
     for program in [harness, sys.argv[1], harness]:
         subprocess.run([program, *files], check=True)
+    subprocess.run([sys.argv[1], "--reopen", str(files[1]) + ".mac-rich.ghostcut", str(files[1]) + ".mac-edited.ghostcut"], check=True)

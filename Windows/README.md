@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.7.7
+# GhostCut Windows Dev 0.7.8
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,12 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 7.7 · Bidirectional Mac–Windows project interoperability
+
+- Fixed dotted-key effect patching (`Typeset.cpp`) and normalized saved effect schemas (`Project.cpp`) so every Windows-authored `Hue/Saturation`, `ColorGrade`, `Levels`, `Mask`, `Green Screen`, `Drop Shadow` and `Equalizer` decodes cleanly in Mac Swift `Codable`.
+- Normalized `/` and `\` path separators on both Mac and Windows when resolving `relativePath`, rebased `hiddenMedia` entries when linked folders move across machines, and added `lookRelativePath` relocation for external `.cube` LUTs.
+- Expanded `swift_roundtrip` and `projects` tests to validate full bidirectional Mac → Windows → Mac → Windows round-trips including track ducking, Magic history, legacy `reversedFrom`, HDR, rich effects, relocated folders, `hiddenMedia` and `.cube` LUTs.
 
 ## Phase 7.6 · HDR preview, color grading and FCPXML parity
 

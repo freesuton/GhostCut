@@ -1,6 +1,7 @@
 #include "TransformIO.h"
 #include "Project.h"
 #include "Analysis.h"
+#include "Effects.h"
 #include "Typeset.h"
 #include <QDir>
 #include <QFileInfo>
@@ -16,27 +17,73 @@ const QJsonObject defaultText{{"string","Text"},{"fontName","Helvetica"},{"bold"
 const QJsonObject defaultColor{{"r",0.16},{"g",0.16},{"b",0.2},{"a",1}};
 QString uid(const QJsonValue& v) { return v.toString().toUpper(); }
 bool legal(const QString& id) { return !QUuid(id).isNull(); }
+QString posix(QString p) { return p.replace('\\','/'); }
+bool isRelativePosix(const QString& p) {
+    if (p.isEmpty() || p.startsWith('/')) return false;
+    if (p.size()>=2 && p[1]==':') return false;
+    return QDir::isRelativePath(p);
+}
 void stamp(QJsonObject& obj,const QString& path,const QString& base) {
-    if (obj["path"].toString()!=path) {
+    auto clean=posix(path);
+    if (posix(obj["path"].toString())!=clean) {
         obj.remove("bookmark"); obj.remove("playablePath");
     }
-    obj["path"]=path;
-    if (QFileInfo::exists(path)) {
-        const auto rel=QDir(base).relativeFilePath(path);
-        if (QDir::isRelativePath(rel)) obj["relativePath"]=rel;
+    obj["path"]=clean;
+    if (QFileInfo::exists(clean)) {
+        const auto rel=posix(QDir(base).relativeFilePath(clean));
+        if (isRelativePosix(rel)) obj["relativePath"]=rel;
         else obj.remove("relativePath");
     }
+}
+QJsonObject sanitizeEffect(const QString& key,QJsonObject v,const QString& base) {
+    if (key=="grade") {
+        if (v.contains("look")) {
+            auto look=posix(v.value("look").toString());
+            if (look.isEmpty()) {v.remove("look");v.remove("lookRelativePath");}
+            else if (look.endsWith(".cube",Qt::CaseInsensitive)) {
+                v["look"]=look;
+                if (QFileInfo::exists(look)) {
+                    auto rel=posix(QDir(base).relativeFilePath(look));
+                    if (isRelativePosix(rel)) v["lookRelativePath"]=rel;
+                    else v.remove("lookRelativePath");
+                }
+            } else v.remove("lookRelativePath");
+        } else v.remove("lookRelativePath");
+        return v;
+    }
+    if (key=="hueSaturation") {
+        static const QStringList validRanges{"master","reds","yellows","greens","cyans","blues","magentas"};
+        if (!v.contains("on")) v["on"]=true;
+        QJsonObject cleanShifts;
+        const auto raw=v.value("shifts").toObject();
+        for (const auto& r:validRanges) {
+            if (!raw.contains(r) || !raw.value(r).isObject()) continue;
+            const auto sh=raw.value(r).toObject();
+            cleanShifts[r]=QJsonObject{{"hue",sh.value("hue").toDouble()},{"saturation",sh.value("saturation").toDouble()},{"lightness",sh.value("lightness").toDouble()}};
+        }
+        v["shifts"]=cleanShifts;
+        return v;
+    }
+    if (QStringList{"mask","greenScreen","dropShadow","levels","eq"}.contains(key)) {
+        auto baseObj=fx::defaults(key);
+        // Preserve optional Swift fields as absent when not explicitly set.
+        if (key=="levels") baseObj.remove("midtones");
+        if (key=="dropShadow") baseObj.remove("angle");
+        for (auto it=v.begin();it!=v.end();++it) baseObj[it.key()]=it.value();
+        return baseObj;
+    }
+    return v;
 }
 }
 
 QString Project::uuid() {return QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper();}
 
 QString Project::resolve(const QJsonObject& object,const QString& base,bool folder) {
-    auto path=QDir::fromNativeSeparators(object["path"].toString());
-    auto rel=object["relativePath"].toString();
+    auto path=posix(QDir::fromNativeSeparators(object["path"].toString()));
+    auto rel=posix(object["relativePath"].toString());
     auto exists=[&](const QString& p){return folder?QFileInfo(p).isDir():QFileInfo(p).isFile();};
     if (QDir::isAbsolutePath(path) && exists(path)) return QDir::cleanPath(path);
-    if (!rel.isEmpty() && QDir::isRelativePath(rel)) {
+    if (isRelativePosix(rel)) {
         auto other=QDir::cleanPath(QDir(base).absoluteFilePath(rel));
         if (exists(other)) return other;
     }
@@ -94,12 +141,25 @@ bool Project::read(const QString& path,const QString& base,gc::Timeline& timelin
             else protectedEdit=true;
         }
     }
+    QList<std::pair<QString,QString>> movedFolders;
     for (auto value:p["folders"].toArray()) {
         auto f=value.toObject();
         if (!legal(uid(f["id"])) || f["path"].toString().isEmpty()) return false;
-        stamp(f,resolve(f,base,true),base); folders.append(f);
+        auto before=QDir::cleanPath(posix(f["path"].toString()));
+        auto resolved=resolve(f,base,true);
+        if (before!=resolved) movedFolders.append({before,resolved});
+        stamp(f,resolved,base); folders.append(f);
     }
-    for (auto value:p["hiddenMedia"].toArray()) hidden.append(value.toString());
+    for (auto value:p["hiddenMedia"].toArray()) {
+        auto entry=QDir::cleanPath(posix(value.toString()));
+        for (const auto& [oldDir,newDir]:movedFolders) {
+            if (entry==oldDir || entry.startsWith(oldDir+"/")) {
+                entry=newDir+entry.mid(oldDir.size());
+                break;
+            }
+        }
+        hidden.append(entry);
+    }
     for (auto value:p["assets"].toArray()) {
         Asset a;
         auto obj=value.toObject(); auto id=uid(obj["id"]);
@@ -215,7 +275,20 @@ bool Project::read(const QString& path,const QString& base,gc::Timeline& timelin
         if(!analysis::load(c,obj,kind))protectedEdit=true;
         QJsonObject effects;
         for(auto k:{"grade","mask","greenScreen","dropShadow","hueSaturation","levels","eq","fadeInCurve","fadeOutCurve"})
-            if(obj.contains(k))effects[k]=obj.value(k);
+            if(obj.contains(k) && !obj.value(k).isNull())effects[k]=obj.value(k);
+        if (effects.value("grade").isObject()) {
+            auto g=effects.value("grade").toObject();
+            auto look=posix(g.value("look").toString());
+            if (look.isEmpty()) g.remove("look");
+            else if (look.endsWith(".cube",Qt::CaseInsensitive) && !QFileInfo::exists(look)) {
+                auto rel=posix(g.value("lookRelativePath").toString());
+                if (isRelativePosix(rel)) {
+                    auto other=QDir::cleanPath(QDir(base).absoluteFilePath(rel));
+                    if (QFileInfo::exists(other)) g["look"]=other;
+                }
+            }
+            effects["grade"]=g;
+        }
         if(c.solid)effects["color"]=obj["color"];
         if(!effects.empty())c.effects=typeset::pack(effects);
         state.clips.push_back(c);
@@ -330,8 +403,11 @@ bool Project::write(const QString& path,const QString& base,const gc::State& sta
             else obj["transitionIn"]=QJsonObject{{"kind",QString::fromStdString(c.transition)},{"duration",c.transitionSeconds}};
             analysis::save(c,obj);
             auto effects=typeset::unpack(c.effects);
-            for(auto k:{"grade","mask","greenScreen","dropShadow","hueSaturation","levels","eq","fadeInCurve","fadeOutCurve"})
-                obj[k]=effects.value(k);
+            for(auto k:{"grade","mask","greenScreen","dropShadow","hueSaturation","levels","eq","fadeInCurve","fadeOutCurve"}) {
+                auto val=effects.value(k);
+                if (val.isObject()) obj[k]=sanitizeEffect(k,val.toObject(),base);
+                else obj[k]=val;
+            }
             if(c.solid)obj["color"]=effects.value("color");
             if (!obj.contains("color")) obj["color"]=defaultColor;
             if (!obj.contains("text")) obj["text"]=defaultText;
