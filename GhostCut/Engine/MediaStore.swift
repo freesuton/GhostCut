@@ -631,13 +631,13 @@ final class MediaStore: ObservableObject {
 
     /// Waits until every reversed clip's sound is ready (before exporting).
     func prepareReversedAudio(for project: Project) async {
-        let ids = Set(project.clips.filter { $0.kind == .audio && $0.playsBackwards && SeparationKey($0) == nil }.compactMap(\.assetID))
+        let ids = Set(project.clips.filter { $0.kind == .audio && $0.playsBackwards && !$0.usesSeparation }.compactMap(\.assetID))
         for id in ids { await prepareReversedAudio(id)?.value }
     }
 
     func needsReversedAudio(_ project: Project) -> Bool {
         project.clips.contains { c in
-            guard c.kind == .audio, c.playsBackwards, SeparationKey(c) == nil, let id = c.assetID, let rt = runtimes[id] else { return false }
+            guard c.kind == .audio, c.playsBackwards, !c.usesSeparation, let id = c.assetID, let rt = runtimes[id] else { return false }
             return rt.audioTrack != nil && rt.reversedAudio == nil
         }
     }

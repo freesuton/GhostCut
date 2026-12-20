@@ -1,0 +1,259 @@
+#include "Workspace.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QThread>
+#include <QElapsedTimer>
+#include <iostream>
+#include <cstdlib>
+#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << " failed " << #x << "\n"; std::exit(1); } } while (false)
+QByteArray bytes(QString path) {
+    QFile f(path);CHECK(f.open(QIODevice::ReadOnly));return f.readAll();
+}
+void write(QString path,QJsonObject doc) {
+    QFile f(path);CHECK(f.open(QIODevice::WriteOnly));CHECK(f.write(QJsonDocument(doc).toJson())>0);
+}
+QJsonObject read(QString path) {return QJsonDocument::fromJson(bytes(path)).object();}
+template<class F> void wait(F condition) {
+    QElapsedTimer timer;timer.start();
+    while (!condition()) {
+        QCoreApplication::processEvents();
+        CHECK(timer.elapsed()<15000);
+        QThread::msleep(10);
+    }
+}
+
+int main(int argc,char** argv) {
+    QCoreApplication app(argc,argv);
+    if (argc==3) {
+        Workspace bridge;
+        CHECK(bridge.open(QUrl::fromLocalFile(app.arguments()[1])));
+        auto* e=bridge.editor();
+        CHECK(e->fps()==25 && e->duration()==50 && !e->restricted());
+        e->action("Split",25);
+        CHECK(e->clips().size()==4);
+        CHECK(bridge.save(QUrl::fromLocalFile(app.arguments()[2])));
+        bridge.newTab();
+        bridge.editor()->action("Marker",15);
+        CHECK(bridge.editor()->addTitle(0)==0);
+        int id=bridge.editor()->clips()[0].toMap()["id"].toInt();
+        bridge.editor()->setTitle(id,{{"string","中文标题"},{"outline.on",true},{"shadow.on",true}});
+        CHECK(bridge.save(QUrl::fromLocalFile(app.arguments()[2]+".empty.ghostcut")));
+        return 0;
+    }
+    QTemporaryDir temp;
+    auto base=temp.path();
+    auto dir=base+"/original";
+    auto media=dir+"/Footage/旅行";
+    auto movie=media+"/Shot.mp4";
+    CHECK(QDir().mkpath(media));
+    CHECK(QProcess::execute(media::tool("ffmpeg"),{"-nostdin","-loglevel","error","-f","lavfi","-i",
+        "testsrc2=s=320x180:r=25:d=2","-f","lavfi","-i","sine=frequency=330:duration=2","-c:v","libx264",movie})==0);
+    auto path=dir+"/旅行.ghostcut";
+    auto url=[](QString p){return QUrl::fromLocalFile(p);};
+    auto home=base+"/session";
+    {
+        Workspace w(home);
+        auto* e=w.editor();
+        e->importFolder(url(dir+"/Footage"));
+        wait([&]{return !e->importing();});
+        CHECK(e->assets().size()==1);
+        CHECK(e->contents("","").first().toMap()["index"]==-1);
+        CHECK(e->contents("","shot").first().toMap()["index"]==0);
+        CHECK(e->folderFor(0)==media);
+        CHECK(e->add(0,0,1,0));
+        e->action("Marker",12);
+        e->updateMarker(12,12,"游记",4);
+        e->clipValue(true,"Volume",-9);
+        CHECK(e->usage(-1,dir+"/Footage")==1);
+        e->removeMedia(-1,dir+"/Footage");
+        CHECK(e->folders().isEmpty() && !e->duration() && QFileInfo::exists(movie));
+        e->action("Undo",0);
+        CHECK(e->folders().size()==1 && e->duration()==60);
+        CHECK(w.save(url(path)));
+        auto p=read(path)["project"].toObject();
+        CHECK(p["assets"].toArray()[0].toObject()["relativePath"]=="Footage/旅行/Shot.mp4");
+        CHECK(p["clips"].toArray()[0].toObject()["text"].isObject());
+        CHECK(p["markers"].toArray()[0].toObject()["tint"]=="purple");
+        w.newTab();
+        CHECK(w.active()==1 && w.tabs().size()==2 && !w.editor()->duration());
+        CHECK(w.open(url(path)) && w.editor()==e && w.tabs().size()==2);
+        e->action("Undo",0);
+        CHECK(e->clips().last().toMap()["gain"]==0);
+        wait([&]{return !w.tabs()[0].toMap()["dirty"].toBool();});
+        CHECK(read(path)["project"].toObject()["clips"].toArray()[1].toObject()["gainDB"]==0);
+        CHECK(!w.fcpxmlEnabled());w.setFcpxmlEnabled(true);
+        w.setAutosave(false);w.setTheme("amber");w.setSimpleTime(true);w.setListView(true);
+        auto before=bytes(path);
+        e->action("Split",30);
+        wait([&]{return QDir(home+"/Recovery").entryList(QDir::Files).size()==1;});
+        CHECK(bytes(path)==before);
+    }
+    {
+        Workspace w(home);w.restore();
+        CHECK(w.active()==0 && w.tabs().size()==2 && w.editor()->clips().size()==4);
+        CHECK(w.fcpxmlEnabled() && !w.autosave() && w.listView() && w.simpleTime() && w.theme()=="amber");
+        CHECK(w.save());
+        w.select(1);w.closeTab(1,true);
+        CHECK(w.tabs().size()==1 && !w.editor()->duration());
+    }
+    auto dest=base+"/moved";
+    CHECK(QDir().rename(dir,dest));
+    auto legacy=dest+"/old.room";
+    auto doc=read(dest+"/旅行.ghostcut");
+    auto p=doc["project"].toObject();p["fps"]=25;p["futureField"]="retain";
+    auto clips=p["clips"].toArray();
+    auto first=clips[0].toObject(); first["extraKey"]=42;clips[0]=first;p["clips"]=clips;
+    doc["project"]=p;write(legacy,doc);
+    {
+        Workspace w;
+        CHECK(w.open(url(legacy)));
+        auto* e=w.editor();
+        CHECK(!e->missing() && e->duration()==50 && e->fps()==25);
+        CHECK(e->folders().first()==dest+"/Footage");
+        CHECK(e->markers().first().toMap()["frame"]==10);
+        e->action("Split",12);
+        CHECK(w.save(url(dest+"/windows.ghostcut")));
+        auto win=read(dest+"/windows.ghostcut")["project"].toObject();
+        CHECK(win["futureField"]=="retain" && win["markers"]==p["markers"]);
+        auto result=win["clips"].toArray();
+        CHECK(result.size()==6 && result[0].toObject()["id"]==first["id"] && result[0].toObject()["extraKey"]==42);
+        CHECK(result[4].toObject()["sourceStart"].toDouble()==0.48);
+        CHECK(result[4].toObject()["linkID"]==result[5].toObject()["linkID"]);
+        CHECK(result[4].toObject()["id"]!=first["id"]);
+        e->exportTo(url(dest+"/test.mp4"));
+        wait([&]{return !e->exporting();});
+        QProcess probe;probe.start(media::tool("ffprobe"),{"-v","error","-select_streams","v:0","-show_entries","stream=r_frame_rate,nb_frames","-of","json",dest+"/test.mp4"});
+        CHECK(probe.waitForFinished(10000));
+        auto stream=QJsonDocument::fromJson(probe.readAllStandardOutput()).object()["streams"].toArray()[0].toObject();
+        CHECK(stream["r_frame_rate"]=="25/1" && stream["nb_frames"]=="50");
+        auto bad=dest+"/bad.room";write(bad,{{"version",2}});
+        CHECK(!w.open(url(bad)) && w.editor()==e && w.tabs().size()==1);
+        write(dest+"/windows.ghostcut",{{"external",true}});
+        CHECK(!w.save() && read(dest+"/windows.ghostcut")["external"]==true);
+    }
+    CHECK(QFile::rename(dest+"/Footage/旅行/Shot.mp4",dest+"/new.mp4"));
+    first["transform"]=QJsonObject{{"scale",2.37},{"x",0.1},{"y",0}};
+    clips[0]=first;p["clips"]=clips;doc["project"]=p;
+    write(dest+"/position.room",doc);
+    {
+        Workspace w;
+        CHECK(w.open(url(dest+"/position.room")));
+        auto* e=w.editor();
+        CHECK(!e->restricted());
+        CHECK(e->clips()[0].toMap()["framing"].toMap()["scale"].toDouble()==2.37);
+        e->select(e->clips()[0].toMap()["id"].toInt(),false);
+        e->applyTransform({{"axis",0},{"enabled",true}});
+        e->applyTransform({{"axis",1},{"enabled",true}});
+        CHECK(w.save(url(dest+"/motion.ghostcut")));
+        auto obj=read(dest+"/motion.ghostcut")["project"].toObject()["clips"].toArray()[0].toObject();
+        CHECK(obj["extraKey"]==42 && obj["transform"].toObject()["xMove"].isObject());
+        e->applyTransform({{"reset",true}});
+        CHECK(w.save(url(dest+"/reset.ghostcut")));
+        CHECK(!read(dest+"/reset.ghostcut")["project"].toObject()["clips"].toArray()[0].toObject().contains("transform"));
+    }
+    first["transform"]=QJsonObject{{"scale",2.37},{"x",0.1},{"y",0},{"futureMotion",true}};
+    clips[0]=first;p["clips"]=clips;doc["project"]=p;
+    auto advanced=dest+"/advanced.cutplay";write(advanced,doc);
+    {
+        Workspace w;
+        CHECK(w.open(url(advanced)));
+        auto* e=w.editor();
+        CHECK(e->missing()==1 && e->restricted());
+        e->action("Split",4);CHECK(e->clips().size()==4);
+        e->locate(0,url(dest+"/new.mp4"));
+        wait([&]{return !e->missing();});
+        CHECK(w.save(url(dest+"/copy.ghostcut")));
+        CHECK(read(dest+"/copy.ghostcut")["project"].toObject()["clips"].toArray()==clips);
+        CHECK(read(advanced)==doc);
+    }
+    {
+        Workspace w(base+"/untitled");
+        w.editor()->action("Marker",15);
+        w.bind("split","Ctrl+B");
+        w.quit();
+    }
+    {
+        Workspace w(base+"/untitled");
+        w.restore();
+        CHECK(w.editor()->markers().size()==1 && w.tabs()[0].toMap()["dirty"].toBool());
+        CHECK(w.shortcuts()["split"].toStringList().contains("Ctrl+B"));
+        w.closeTab(0);
+        w.answer("cancel");
+        CHECK(w.editor()->markers().size()==1);
+        w.closeTab(0);
+        w.answer("discard");
+        CHECK(w.tabs().size()==1 && w.editor()->blank());
+    }
+    {
+        Workspace w(base+"/cancel");
+        w.setAutosave(false);
+        w.editor()->action("Marker",15);
+        w.newTab();
+        w.editor()->action("Marker",30);
+        w.quit();w.answer("discard");w.answer("cancel");
+        CHECK(w.tabs().size()==2);
+        for (auto t:w.tabs()) CHECK(t.toMap()["dirty"].toBool());
+        CHECK(w.editor()->markers().size()==1);
+    }
+    {
+        Workspace w(base+"/clipboard");
+        auto* src=w.editor();
+        src->importFiles({url(dest+"/new.mp4")});
+        wait([&]{return !src->importing();});
+        CHECK(src->matchPending()==0);
+        src->match(0);src->acceptMatchPrompt();
+        CHECK(src->fps()==25 && src->frameWidth()==320 && src->frameHeight()==180);
+        CHECK(src->add(0,0,1,0) && src->duration()==50);
+        src->select(src->clips().first().toMap()["id"].toInt(),false);
+        src->clipValue(true,"Volume",-7);
+        src->clipValue(false,"Fade In",0.2);
+        src->applyTransform({{"scale",1.8},{"x",0.1}});
+        src->applyTransform({{"axis",0},{"enabled",true}});
+        src->applyTransform({{"axis",0},{"mode",1}});
+        src->applyTransform({{"axis",2},{"enabled",true}});
+        auto start=src->layersAt(0,{{"fromY",.1}}).first().toMap();
+        CHECK(start["startY"].toBool() && start["y"].toDouble()==.1);
+        CHECK(src->layersAt(0,{}).first().toMap()["y"].toDouble()==0);
+        src->properties("copy");
+        CHECK(src->duplicate()==100 && src->clips().size()==4);
+        CHECK(src->clips()[0].toMap()["linkId"]!=src->clips()[2].toMap()["linkId"]);
+        src->applyTransform({{"reset",true}});
+        src->properties("removeFades");
+        CHECK(src->clips()[2].toMap()["fadeIn"].toInt()==0);
+        src->clipValue(true,"Volume",1);
+        src->properties("paste");
+        CHECK(src->clips()[2].toMap()["fadeIn"].toInt()==5 && src->clips()[3].toMap()["gain"].toInt()==-7);
+        auto transform=src->clips()[2].toMap()["framing"].toMap();
+        CHECK(transform["scale"].toDouble()==1.8 && transform["zoom"].toMap()["mode"]=="inOut");
+        CHECK(transform.contains("yMove") && !src->clips()[3].toMap()["framing"].toMap().contains("zoom"));
+        w.copyClips(true);
+        CHECK(src->duration()==50);
+        w.newTab();
+        auto* target=w.editor();
+        CHECK(w.pasteClips(0)==60 && target->assets().size()==1);
+        target->action("Undo",0);
+        CHECK(!target->duration() && target->assets()[0].toMap()["removed"].toBool());
+        target->action("Redo",0);
+        CHECK(!target->assets()[0].toMap()["removed"].toBool());
+        CHECK(w.pasteClips(60)==120 && target->assets().size()==1);
+        CHECK(target->clips()[0].toMap()["fadeIn"].toInt()==6);
+        target->renameTrack(1,"主画面");
+        target->range(15,true);target->range(75,false);
+        target->setRate(48);
+        CHECK(target->duration()==192 && target->rangeIn()==24 && target->rangeOut()==120);
+        target->action("Undo",0);
+        CHECK(target->fps()==30 && target->duration()==120);
+        target->action("Redo",0);
+        CHECK(w.save(url(dest+"/rates.ghostcut")));
+        Workspace reopened(base+"/rates");
+        CHECK(reopened.open(url(dest+"/rates.ghostcut")));
+        auto* check=reopened.editor();
+        CHECK(check->duration()==192 && check->fps()==48 && check->rangeIn()==24 && check->rangeOut()==120);
+        CHECK(check->tracks()[1].toMap()["name"]=="主画面");
+        CHECK(check->clips().first().toMap()["framing"].toMap()==transform);
+        CHECK(!check->restricted() && check->clips().size()==4);
+    }
+    std::cout<<"Project OK\n";
+}

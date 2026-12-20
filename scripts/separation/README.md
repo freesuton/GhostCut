@@ -1,23 +1,24 @@
 # Offline audio separation
 
-Select an audio clip or a video with linked sound. In **Audio Separation** under Playback, choose **Voice** for dialogue or **Background** for ambience, music and effects. **Original** removes separation. The choice applies only to unlocked selected clips. All three use the existing timeline faders, fades, speed mapping and EQ. Classic Voice Isolation remains available in the effects menu for the original Amount control.
+Select an audio clip or a video with linked sound. Open **Audio Separation** in the clip context menu or the Playback inspector. Choose **Keep Voice Only** for dialogue or **Keep Background Only** for ambience, music and effects. **Restore Original Audio** removes separation. The choice applies only to unlocked selected clips. All three use the existing timeline faders, fades, speed mapping and EQ. Classic Voice Isolation remains available in the effects menu for the original Amount control.
 
-GhostCut analyzes the full source audio once per source revision. Playback uses the original while the indicator runs. Exports with audio wait for both stems, and fail if processing failed. Trimming or splitting reuses the cache. Cancellation restores Original for the selection and lets any other clip or pending export finish using the shared analysis.
+GhostCut analyzes the source interval used by each clip, including transition handles and up to 250 ms of context at each end. A clip using the entire recording still takes time proportional to its length. Both outputs are produced in one pass. For AAC files where a direct audio-file seek is unavailable, decoding starts at the beginning to preserve timing. Samples before the interval are discarded before inference. Switching outputs, splitting, moving or trimming within a cached interval reuses the result, including after reopening the project. Extending outside that interval processes the newly requested range. Complete matching caches from revision 1 are also reused. Playback uses the original while the indicator runs. Exports with audio wait for both stems, and fail if processing failed. Trimming or splitting reuses the cache. Cancellation restores the original sound for the selection and lets any other clip or pending export finish using the shared analysis.
 
-The two 48 kHz stereo FP32 WAVs cost about 46 MB per minute in Application Support under GhostCut/Enhanced/BandIt-v2-fp32-r1. The intermediate decode requires another 23 MB per minute while processing. Reverse playback generates a second pair on demand. A single stereo FP32 RIFF/WAV has a practical limit of about three hours. Original media remains untouched. Editing projects with this feature in older versions can change the mix because they only understand classic isolation.
+The two 48 kHz stereo FP32 WAVs cost about 46 MB per processed minute in Application Support under GhostCut/Enhanced/BandIt-v2-fp32-r2. The intermediate decode requires another 23 MB per minute while processing. Reverse playback generates a second pair on demand. A single stereo FP32 RIFF/WAV has a practical limit of about three hours. Original media remains untouched. Editing projects with this feature in older versions can change the mix because they only understand classic isolation.
 
 ## Build and verify on Apple Silicon
 
-Run `./scripts/separation/build-mac.sh` from the repository with Python 3.12 and Command Line Tools installed. This fetches pinned inputs, checks their SHA-256 digests, exports the FP32 model, compares two lengths against PyTorch and compiles the worker. Python and the original training checkpoint are build dependencies only. Xcode includes the worker, runtime, converted model and licenses in the app.
+Run `./scripts/separation/build-mac.sh` from the repository with Python 3.12 and Command Line Tools installed. This fetches pinned inputs, checks their SHA-256 digests, exports the FP32 model, compares two lengths against PyTorch and compiles the worker. The build generates BandIt-v2-mac.onnx for the Mac worker by substituting an Accelerate implementation of the 16 bidirectional GRUs. The portable BandIt-v2.onnx keeps the standard ONNX operators. Both use FP32 weights. Python and the original training checkpoint are build dependencies only. Xcode includes the worker, runtime, converted model and licenses in the app.
 
 For an integration test, supply a short file with both speech and background sounds. Install scipy in the test environment and put ffmpeg on PATH for the video comparison.
 
 ```sh
 build/separation/py/bin/python -m pip install scipy
+build/separation/py/bin/python scripts/separation/test-worker.py "/Applications/GhostCut Dev.app" build/separation/BandIt-v2.onnx
 build/separation/py/bin/python scripts/separation/test-audio.py "/Applications/GhostCut Dev.app" test.mp4
 ```
 
-The test exercises project round trips, old Amount settings, original/voice/background WAV exports, sample-exact restoration and reversal, MCP, undo/redo, and a background MP4 for video input.
+The worker test compares the Apple and portable graphs within FP32 tolerance and checks silent channels, dual mono and a partial final window. The app test exercises project round trips, old Amount settings, original/voice/background WAV exports, sample-exact restoration and reversal, MCP, undo/redo, and a background MP4 for video input. It also checks that a two-second edit from the middle of a 24-second source processes only 2.5 seconds, then verifies cache reuse, splitting and reversal. For video inputs the test also measures the time offset of trimmed AAC audio against a continuous decode at 44.1 and 48 kHz.
 
 ## Windows x64 worker
 
@@ -36,4 +37,4 @@ Call `set_effects` with an audio or linked video clip ID and `voice_isolation` c
 
 ## Model
 
-See [NOTICE.txt](NOTICE.txt) for attribution and model licensing. Each channel is processed independently in eight-second windows with a four-second stride, blending the overlap. Music and effects masks are summed for the background. Speakers are grouped together. Check the results by ear for quiet voices, reverb, wind and music with vocals.
+See [NOTICE.txt](NOTICE.txt) for attribution and model licensing. Each channel is processed independently in eight-second windows with a seven-second stride and a one-second crossfade. Silent channels skip inference. Identical left and right channels share one result. Music and effects masks are summed for the background. Speakers are grouped together. Check the results by ear for quiet voices, reverb, wind and music with vocals.

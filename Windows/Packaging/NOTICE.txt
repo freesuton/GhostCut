@@ -1,0 +1,32 @@
+GhostCut Windows Dev · local preview build
+Project license and attribution: see LICENSE.txt.
+
+This application uses the dynamically linked Qt 6.8.3 libraries under LGPL v3.
+https://download.qt.io/archive/qt/6.8/6.8.3/single/
+Qt Multimedia uses additional FFmpeg shared libraries supplied by Qt.
+https://doc.qt.io/qt-6/qtmultimedia-index.html
+
+The separate command-line binaries ffmpeg.exe and ffprobe.exe are unmodified
+Gyan FFmpeg 9.1 essentials builds (GPL v3). See FFmpeg-LICENSE.txt and
+FFmpeg-README.txt for the build configuration and source revision.
+https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
+
+Offline transcription uses whisper.cpp v1.7.6 and the multilingual Whisper
+Base Q5_1 model. Both are included under the MIT license. See
+whisper.cpp-LICENSE.txt and Whisper-LICENSE.txt for the respective notices.
+https://github.com/ggml-org/whisper.cpp/tree/v1.7.6
+https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base-q5_1.bin
+https://github.com/openai/whisper/tree/v20250625
+
+Stabilization uses OpenCV and zlib. See Licenses/OpenCV.txt and
+Licenses/zlib.txt. Audio separation uses the bundled BandIt v2 model,
+ONNX Runtime and dr_wav. See Licenses/AudioSeparation/NOTICE.txt and
+the individual license files in that directory.
+
+Visual search uses the quantized CLIP ViT-B/32 image encoder from
+https://huggingface.co/Xenova/clip-vit-base-patch32 and YuNet from
+https://huggingface.co/opencv/face_detection_yunet. See Licenses/CLIP.txt
+and Licenses/YuNet.txt.
+
+This developer package is intended for private testing. Review dependency
+notices and prepare corresponding sources before public distribution.

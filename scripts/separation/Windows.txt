@@ -1,11 +1,11 @@
 GhostCut Audio Separation · Windows x64 preview
 
 Extract the whole ZIP. Drag a 48 kHz mono or stereo WAV onto Separate.cmd.
-The tool creates a new folder next to your recording containing Voice.wav
-and Background.wav. Keep the source to return to the original sound.
+The tool creates a new folder next to your recording containing Keep Voice Only.wav
+and Keep Background Only.wav. Keep the source to return to the original sound.
 The command window reports progress from 0 to 1. Audio stays local.
 
-The editor UI is currently macOS only. This package contains the standalone
+This standalone tool works independently of the editor. This package contains the standalone
 CPU worker and the complete multilingual FP32 model. Windows builds may
 require Microsoft's Visual C++ x64 runtime if it is missing from your PC.
 https://aka.ms/vs/17/release/vc_redist.x64.exe
@@ -13,6 +13,6 @@ https://aka.ms/vs/17/release/vc_redist.x64.exe
 Windows 版音频分离测试工具
 
 请先解压整个文件夹。把 48 kHz 单声道或双声道 WAV 文件拖到 Separate.cmd 上。
-处理完成后，原文件旁会生成新文件夹，内含 Voice.wav（人声）和 Background.wav（背景）。
+处理完成后，原文件旁会生成新文件夹，内含 Keep Voice Only.wav（只保留人声）和 Keep Background Only.wav（只保留背景音）。
 保留原文件即可还原。音频全程留在本机。此包仅含分离工具，不含视频编辑器。
 若系统提示缺少 MSVCP140 或 VCRUNTIME140，请使用上方微软链接安装 x64 运行库。

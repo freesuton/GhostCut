@@ -196,6 +196,7 @@ enum KeyCommands {
         }
 
         if e.keyCode == 53, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if TimelineCanvas.current?.cancelInsertionDrag() == true { return true }
             if model.viewerOnly { model.toggleViewerFullScreen(); return true }
             model.selection = []
             model.mediaSelection = []
@@ -272,7 +273,11 @@ extension ToolbarContent {
     /// Opts a toolbar item out of the system's shared glass background where that exists.
     @ToolbarContentBuilder
     func withoutGlass() -> some ToolbarContent {
-        self
+        if #available(macOS 26.0, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
     }
 }
 

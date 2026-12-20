@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import AVFoundation
-import VideoToolbox
 
 /// Headless engine check: `GhostCut --selftest <mediaDir> <outDir>`.
 /// Imports every file in mediaDir, builds a small multi-track edit, and exports MP4 + WAV.
@@ -413,6 +412,39 @@ enum SelfTest {
         guard let a = await media.importFile(input) else { return false }
         var p = Project()
         p.assets = [a]
+        if CommandLine.arguments.contains("--trim-check") {
+            guard a.duration > 16 else { return false }
+            let offset = 12.5, length = 2.0
+            var c = Clip(trackID: p.audioTracks[0].id, kind: .audio, assetID: a.id, start: 0, duration: length)
+            c.sourceStart = offset
+            c.voiceIsolation = VoiceIsolation(mode: .voice)
+            p.clips = [c]
+            let start = Date()
+            do { try await media.separation.prepareForExport(p, media: media) }
+            catch { log("TRIM ERROR \(error)"); return false }
+            guard let first = media.separation.sound(c, in: p), first.range.duration.seconds <= 2.501,
+                  abs(first.origin - (offset - 0.25)) < 1 / 48000.0 else { return false }
+            log("TRIM \(a.duration)s source, \(first.range.duration.seconds)s processed in \(Date().timeIntervalSince(start))s")
+            c.voiceIsolation = VoiceIsolation(mode: .background)
+            p.clips = [c]
+            guard let bg = media.separation.sound(c, in: p), bg.file.url != first.file.url else { return false }
+            var settings = ExportSettings()
+            settings.format = .wav
+            guard await export(p, media, settings, to: folder.appendingPathComponent("trim.wav")) else { return false }
+            var tail = c
+            tail.id = UUID()
+            tail.trimHead(to: 1)
+            p.clips[0].duration = 1
+            p.clips.append(tail)
+            guard media.separation.sound(tail, in: p)?.file.url == bg.file.url,
+                  await export(p, media, settings, to: folder.appendingPathComponent("split.wav")) else { return false }
+            c.reversed = true
+            c.sourceStart = a.duration - offset - length
+            p.clips = [c]
+            guard await export(p, media, settings, to: folder.appendingPathComponent("trim-reverse.wav")) else { return false }
+            log("TRIM cached switch, split and reverse OK")
+            return true
+        }
         p.clips = [Clip(trackID: p.audioTracks[0].id, kind: .audio, assetID: a.id, start: 0, duration: a.duration)]
         var settings = ExportSettings()
         settings.format = .wav
@@ -3252,12 +3284,9 @@ enum SelfTest {
             p.clips += [t1, t2]
             // Sharp in the middle of each file, soft at the ends.
             func analysis() -> ClipAnalysis {
-                let samples: [ClipAnalysis.Sample] = stride(from: 0.0, through: 10, by: 0.25).map { t in
-                    let distance = abs(t - 5)
-                    let sharpness = 400 - 30 * distance * distance
-                    return ClipAnalysis.Sample(time: t, luma: 0.45, sharpness: sharpness, motion: 0.01, color: 0.3, faces: 0)
-                }
-                return ClipAnalysis(duration: 10, created: nil, samples: samples)
+                ClipAnalysis(duration: 10, created: nil, samples: stride(from: 0.0, through: 10, by: 0.25).map { t in
+                    ClipAnalysis.Sample(time: t, luma: 0.45, sharpness: 400 - 30 * abs(t - 5) * abs(t - 5), motion: 0.01, color: 0.3, faces: 0)
+                })
             }
             let music = MusicAnalysis(duration: 60, bpm: 120, beats: stride(from: 0.0, to: 60, by: 0.5).map { $0 }, barPhase: 0,
                                       energy: Array(repeating: 0.5, count: 120))

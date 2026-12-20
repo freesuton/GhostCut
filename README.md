@@ -39,7 +39,7 @@ Download the latest release from [GitHub Releases](https://github.com/freesuton/
 - Solo, mute and set levels per track, with meters and waveforms
 - Even out audio levels across clips
 - Equalizer on any sound clip: presets like Clearer Voice and Background Music, or set Bass, Mid and Treble yourself
-- [Audio Separation](scripts/separation/README.md) keeps dialogue or background sound with the bundled offline BandIt v2 model. Select Original to restore the recording.
+- [Audio Separation](scripts/separation/README.md) offers **Keep Voice Only**, **Keep Background Only** and **Restore Original Audio**. The bundled offline BandIt v2 model processes the selected source range and caches both outputs together.
 - Classic Voice Isolation keeps the voice and reduces background noise.
 
 ### Export

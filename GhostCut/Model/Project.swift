@@ -795,6 +795,74 @@ extension Project {
         }
     }
 
+    /// Makes room for a placement by sliding the affected clips and everything after them on their tracks.
+    /// Gaps, audio/video links and editing groups travel with them. A locked member blocks the placement.
+    func shiftsForInsertion(_ incoming: [Clip], replacing: Set<UUID>, activationDistance: Double = 0) -> [UUID: Double]? {
+        let tolerance = 1e-6
+        let placement = Dictionary(grouping: incoming, by: \.trackID).mapValues { $0.sorted { $0.start < $1.start } }
+        guard placement.keys.allSatisfy({ !isLocked($0) }) else { return nil }
+        for lane in placement.values where zip(lane, lane.dropFirst()).contains(where: { $0.end > $1.start + tolerance }) {
+            return nil
+        }
+        let existing = clips.filter { !replacing.contains($0.id) }
+        var pending: [(clip: Clip, shift: Double)] = []
+        var activated = false
+        for clip in existing {
+            var collides = false
+            for placed in placement[clip.trackID] ?? [] {
+                let overlap = min(clip.end, placed.end) - max(clip.start, placed.start)
+                guard overlap > tolerance else { continue }
+                collides = true
+                // Keep the gate reachable for short clips and at every timeline zoom level.
+                let trigger = min(activationDistance, min(clip.duration, placed.duration) / 3)
+                if overlap + tolerance >= trigger { activated = true }
+            }
+            if collides { pending.append((clip, 0)) }
+        }
+        guard !pending.isEmpty else { return [:] }
+        guard activated else { return nil }
+        pending.sort { $0.clip.start < $1.clip.start }
+        let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        let byLink = Dictionary(grouping: existing.filter { $0.linkID != nil }, by: \.linkID)
+        var following: [UUID: Clip] = [:]
+        for lane in Dictionary(grouping: existing, by: \.trackID).values {
+            let sorted = lane.sorted { $0.start < $1.start }
+            for (clip, next) in zip(sorted, sorted.dropFirst()) { following[clip.id] = next }
+        }
+
+        var shifts: [UUID: Double] = [:]
+        var groups: [UUID: [Clip]] = [:]
+        var index = 0
+        while index < pending.count {
+            let (clip, requested) = pending[index]
+            index += 1
+            let current = shifts[clip.id, default: 0]
+            var start = clip.start + max(current, requested)
+            for placed in placement[clip.trackID] ?? [] {
+                guard placed.start < start + clip.duration - tolerance else { break }
+                if placed.end > start + tolerance { start = placed.end }
+            }
+            let shift = start - clip.start
+            guard shift > current + tolerance else { continue }
+            let linked = byLink[clip.linkID] ?? [clip]
+            let members = groups[clip.id] ?? (linked.contains { $0.groupID != nil }
+                ? editingGroup([clip.id]).compactMap { byID[$0] } : linked)
+            guard members.allSatisfy({ !isLocked($0.trackID) }) else { return nil }
+            for member in members {
+                groups[member.id] = members
+                shifts[member.id] = shift
+            }
+            for member in members {
+                // A partner can now run into the placement or another clip on its track.
+                if member.id != clip.id { pending.append((member, shift)) }
+                if let next = following[member.id], shift > shifts[next.id, default: 0] + tolerance {
+                    pending.append((next, shift))
+                }
+            }
+        }
+        return shifts
+    }
+
     /// Overwrite edit: the given clips win, anything underneath is trimmed, split or removed.
     mutating func resolveOverlaps(keeping ids: Set<UUID>) {
         let eps = 1e-6

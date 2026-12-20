@@ -914,8 +914,8 @@ enum MCPTools {
             (trackName($0.trackID, p), $0.start) < (trackName($1.trackID, p), $1.start)
         }.map { c in
             var result = clipJSON(c, p)
-            if let key = SeparationKey(c) {
-                result["separation_status"] = media.separation.status(c)
+            if let key = SeparationKey(c, in: p) {
+                result["separation_status"] = media.separation.status(key)
                 result["separation_progress"] = media.separation.progress[key]
                 result["separation_error"] = media.separation.failures[key]
             }

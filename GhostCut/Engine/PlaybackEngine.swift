@@ -108,7 +108,7 @@ final class PlaybackEngine {
         // 2. Audio: fingerprint BEFORE building `AVMutableComposition` so mute/solo/lock/gain/video-only edits
         //    do zero composition work and never touch running audio readers.
         let audioClips = project.clips.filter { $0.kind == .audio }
-        media.separation.update(audioClips, media: media)
+        media.separation.update(audioClips, in: project, media: media)
         let newAudioKey = Self.audioFingerprint(project: project, audioClips: audioClips, media: media)
         if total <= 0 {
             if audioKey != nil {
@@ -269,7 +269,7 @@ final class PlaybackEngine {
                 h.combine(ObjectIdentifier(rt))
                 h.combine(rt.reversedAudio != nil)
                 h.combine(rt.enhancedAudio != nil)
-                h.combine(media.separation.sound(c) != nil)
+                h.combine(media.separation.sound(c, in: project) != nil)
             } else {
                 h.combine(0)
             }
@@ -311,7 +311,7 @@ final class PlaybackEngine {
                 h.combine(ObjectIdentifier(rt))
                 h.combine(rt.reversedAudio != nil)
                 h.combine(rt.enhancedAudio != nil)
-                h.combine(media.separation.sound(c) != nil)
+                h.combine(media.separation.sound(c, in: project) != nil)
             }
             if hasTransitions, let link = c.linkID {
                 h.combine(project.audioCrossfade(c))

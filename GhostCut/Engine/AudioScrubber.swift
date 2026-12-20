@@ -85,7 +85,7 @@ final class AudioScrubber: @unchecked Sendable {
         for var c in project.clips where c.kind == .audio {
             c.eq = nil
             h.combine(c)
-            h.combine(media.separation.sound(c) != nil)
+            h.combine(media.separation.sound(c, in: project) != nil)
         }
         for a in project.assets where a.kind != .image { h.combine(a.id); h.combine(media.runtimes[a.id] != nil); h.combine(media.runtimes[a.id]?.reversedAudio != nil) }
         let print = h.finalize()

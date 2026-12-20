@@ -282,7 +282,7 @@ enum CompositionBuilder {
                           let id = clip.assetID, let rt = media.runtimes[id], var src = rt.audioTrack else { continue }
                     var clip = clip
                     var sourceRange = rt.audioRange
-                    let separated = media.separation.sound(clip)
+                    let separated = media.separation.sound(clip, in: project)
                     if let separated {
                         src = separated.track
                         sourceRange = separated.range
@@ -295,10 +295,10 @@ enum CompositionBuilder {
                             guard let r = media.reversedAudio(id) else { hasher.combine(-1); continue }
                             src = r.track
                             sourceRange = r.range
+                            guard let length = project.asset(id)?.duration else { continue }
+                            clip.sourceStart += sourceRange.duration.seconds - length
+                            clip.ramp = clip.ramp?.shifted(by: sourceRange.duration.seconds - length)
                         }
-                        guard let length = project.asset(id)?.duration else { continue }
-                        clip.sourceStart += sourceRange.duration.seconds - length
-                        clip.ramp = clip.ramp?.shifted(by: sourceRange.duration.seconds - length)
                         hasher.combine(-2)
                     }
                     // Under a transition the sound plays on past its edges, as its picture does.
@@ -308,6 +308,11 @@ enum CompositionBuilder {
                         clip.start -= x.leadIn
                         clip.sourceStart = edges.sourceTime(at: clip.start)
                         clip.duration += x.leadIn + x.tailOut
+                    }
+                    if let origin = separated?.origin {
+                        clip.sourceStart -= origin
+                        clip.ramp = clip.ramp?.shifted(by: -origin)
+                        hasher.combine(separated?.file.url)
                     }
                     // Voice Isolation: the file's two made-ahead sounds (the voice, everything else), each at its share,
                     // in place of the file's own sound. Until they're made it plays as it was (a rebuild follows).

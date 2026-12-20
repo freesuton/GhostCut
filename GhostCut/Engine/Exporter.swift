@@ -129,7 +129,7 @@ final class Exporter: ObservableObject {
             return
         }
         let wantsAudio = settings.format == .wav || settings.includeAudio
-        let pending = project.clips.contains { SeparationKey($0) != nil && media.separation.sound($0) == nil }
+        let pending = project.clips.contains { $0.usesSeparation && media.separation.sound($0, in: project) == nil }
         if wantsAudio && (pending || media.needsReversedAudio(project) || media.needsEnhancedAudio(project)) {
             // Reversed or enhanced clips' sound is still being made: wait for it first.
             state = .running
@@ -145,7 +145,7 @@ final class Exporter: ObservableObject {
                 await media.prepareEnhancedAudio(for: project)
                 guard !measuringCancelled else { state = .idle; return }
                 guard !media.needsReversedAudio(project), !media.needsEnhancedAudio(project),
-                      !project.clips.contains(where: { SeparationKey($0) != nil && media.separation.sound($0) == nil }) else {
+                      !project.clips.contains(where: { $0.usesSeparation && media.separation.sound($0, in: project) == nil }) else {
                     state = .failed("Audio preparation failed. Retry or restore Original.")
                     return
                 }

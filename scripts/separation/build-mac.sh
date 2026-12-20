@@ -36,5 +36,10 @@ if [[ ! -s BandIt-v2.onnx || "$src/export_bandit.py" -nt BandIt-v2.onnx || multi
     py/bin/python "$src/export_bandit.py" multi.ckpt staging.onnx
     mv staging.onnx BandIt-v2.onnx
 fi
+# Keep the cross-platform graph available for the Windows worker.
+if [[ ! -s BandIt-v2-mac.onnx || BandIt-v2.onnx -nt BandIt-v2-mac.onnx || "$src/accelerate_model.py" -nt BandIt-v2-mac.onnx ]]; then
+    py/bin/python "$src/accelerate_model.py" BandIt-v2.onnx staging-mac.onnx
+    mv staging-mac.onnx BandIt-v2-mac.onnx
+fi
 py/bin/cmake -S "$src" -B bin -DORT="$ort" -DDR_WAV="$d" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
 py/bin/cmake --build bin

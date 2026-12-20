@@ -108,6 +108,9 @@ final class TimelineCanvas: NSView {
     private var drag = Drag.none
     private var overrides: [UUID: Clip] = [:]
     private var ghosts: [Clip] = []
+    /// Offsets for the current insertion preview. Nil means the clips cannot be placed here.
+    private var insertionPreview: [UUID: Double]? = [:]
+    private var insertionActivationDistance: Double { 24 / Double(max(view.pps, 1)) }
     /// Files being dragged in from Finder: their name, shown on the drop's outline (it has no library item yet,
     /// which would otherwise read "Missing").
     private var fileGhostLabel: String?
@@ -761,6 +764,7 @@ final class TimelineCanvas: NSView {
         stopAutoscroll()
         let finished = drag
         drag = .none
+        insertionPreview = [:]
         // A trim showed its edge's frame in the viewer: back to the edit.
         if case .trim = finished {
             lastTrimPreview = nil
@@ -776,9 +780,13 @@ final class TimelineCanvas: NSView {
             if !moved.isEmpty, let t0 = moved.map(\.start).min() {
                 let copies = model.placed(moved.map { c in var c = c; c.start -= t0; return c }, at: t0)
                     .enumerated().map { i, c -> Clip in var c = c; c.trackID = moved[i].trackID; return c }
-                model.insert(copies)
+                model.insert(copies, activationDistance: insertionActivationDistance)
             }
-        case .move, .trim:
+        case .move:
+            let moved = Array(overrides.values)
+            overrides = [:]
+            model.insert(moved, moving: true, activationDistance: insertionActivationDistance)
+        case .trim:
             let moved = overrides
             overrides = [:]
             if !moved.isEmpty {
@@ -812,6 +820,19 @@ final class TimelineCanvas: NSView {
         updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
+    func cancelInsertionDrag() -> Bool {
+        guard case .move = drag else { return false }
+        stopAutoscroll()
+        drag = .none
+        overrides = [:]
+        insertionPreview = [:]
+        duplicating = false
+        snapLine = nil
+        needsDisplay = true
+        updateHover(at: lastDragPoint)
+        return true
+    }
+
     private func scrub(to p: CGPoint) {
         var t = max(0, time(atX: p.x))
         if let s = snap([t], to: model.project.snapTargets(excluding: []), pixels: 6) { t += s.delta }
@@ -823,7 +844,6 @@ final class TimelineCanvas: NSView {
 
     private func updateMove(grabbed: Clip, startTime: Double, originals: [Clip], p: CGPoint) {
         duplicating = NSEvent.modifierFlags.contains(.option)
-        (duplicating ? NSCursor.dragCopy : NSCursor.closedHand).set()
         let project = model.project
         let ids = Set(originals.map(\.id))
         let minStart = originals.map(\.start).min() ?? 0
@@ -865,26 +885,24 @@ final class TimelineCanvas: NSView {
 
         // Linked partners on the other kind of track move the same number of tracks, so a clip
         // taken from V1 to V2 has its sound go from A1 to A2 (and back), when they're on matching tracks to
-        // start with — but only into space that's free: with other sound already there (music on A2), the
-        // sound stays on its own track rather than writing over it.
+        // start with. Unrelated sound (such as music on A2) keeps the dragged sound on its original track.
         let movedLinks = Set(originals.filter { $0.kind.trackKind == kind }.compactMap(\.linkID))
         let otherKind: TrackKind = kind == .video ? .audio : .video
         let otherTracks = project.tracks(otherKind)
-        // What the dragged clips land on: a picture taken onto V1 over a clip there may take its sound onto A1 over
-        // that same clip's sound (one drag, as Premiere does); sound that isn't theirs (music) still holds it back.
-        var overwritten = Set<UUID>()
+        // If a picture lands on another clip, that clip and its sound can move aside together.
+        var displaced = Set<UUID>()
         for c in originals where c.kind.trackKind == kind {
             guard let i = project.trackIndex(c.trackID, kind: kind) else { continue }
             let ni = i + moveTrackDelta
             guard tracks.indices.contains(ni) else { continue }
             let start = max(0, c.start + dt), end = start + c.duration
             for o in project.clips where o.trackID == tracks[ni].id && !ids.contains(o.id) && o.start < end - 1e-6 && o.end > start + 1e-6 {
-                if let link = o.linkID { overwritten.insert(link) }
+                if let link = o.linkID { displaced.insert(link) }
             }
         }
         func taken(_ track: UUID, from start: Double, to end: Double) -> Bool {
             project.clips.contains { $0.trackID == track && !ids.contains($0.id) && $0.start < end - 1e-6 && $0.end > start + 1e-6
-                && !($0.linkID.map(overwritten.contains) ?? false) }
+                && !($0.linkID.map(displaced.contains) ?? false) }
         }
 
         // Where each dragged clip's track is (V1 = 0), by link: its partner follows only from the matching track (A1
@@ -911,6 +929,10 @@ final class TimelineCanvas: NSView {
             out[c.id] = c
         }
         overrides = out
+        insertionPreview = project.shiftsForInsertion(Array(out.values), replacing: duplicating ? [] : ids,
+                                                       activationDistance: insertionActivationDistance)
+        let dragCursor: NSCursor = duplicating ? .dragCopy : .closedHand
+        (insertionPreview == nil ? NSCursor.operationNotAllowed : dragCursor).set()
         needsDisplay = true
     }
 
@@ -1188,6 +1210,26 @@ final class TimelineCanvas: NSView {
                 })
             }
             menu.addItem(ActionItem("Detach Audio", enabled: model.selectionIsLinked) { model.detachAudio() })
+            if !model.project.audioSeparationClips(for: [h.clip.id]).isEmpty {
+                let sounds = model.project.audioSeparationClips(for: model.selection.union([h.clip.id]))
+                let ids = Set(sounds.map(\.id))
+                let canEdit = !model.project.isLocked(h.clip.trackID)
+                    && sounds.allSatisfy { !model.project.isLocked($0.trackID) }
+                let item = NSMenuItem(title: SeparationLabels.title, action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+                submenu.autoenablesItems = false
+                let choices: [VoiceIsolation.Mode?] = [nil, .voice, .background]
+                for mode in choices {
+                    let title = SeparationLabels.choice(mode)
+                    let checked = sounds.allSatisfy { $0.matchesAudioSeparation(mode) }
+                    submenu.addItem(ActionItem(title, enabled: canEdit, checked: checked) {
+                        if !checked { model.setAudioSeparation(mode, for: ids) }
+                    })
+                }
+                item.submenu = submenu
+                item.isEnabled = canEdit
+                menu.addItem(item)
+            }
             menu.addItem(ActionItem("Reveal in Media", enabled: h.clip.assetID.flatMap { model.project.asset($0) } != nil) { model.revealInMedia(h.clip.id) })
             if h.clip.kind.usesSource {
                 menu.addItem(ActionItem("Freeze Frame at Playhead", enabled: h.clip.kind == .video && !h.clip.isFreeze && t >= h.clip.start && t < h.clip.end) { model.freezeFrame() })
@@ -1303,7 +1345,7 @@ final class TimelineCanvas: NSView {
         let p = convert(sender.draggingLocation, from: nil)
         let hasFiles = sender.draggingPasteboard.types?.contains(.fileURL) ?? false
         let payloads = hasFiles ? [] : self.payloads(from: sender)
-        guard hasFiles || !payloads.isEmpty else { return [] }
+        guard hasFiles || !payloads.isEmpty else { clearDrop(); return [] }
 
         let project = model.project
         let vTracks = project.videoTracks, aTracks = project.audioTracks
@@ -1364,12 +1406,14 @@ final class TimelineCanvas: NSView {
             }
         }
         dropInfo = (vTrack, aTrack, start)
+        insertionPreview = project.shiftsForInsertion(ghosts, replacing: [], activationDistance: insertionActivationDistance)
         needsDisplay = true
-        return .copy
+        return insertionPreview == nil ? [] : .copy
     }
 
     private func clearDrop() {
         ghosts = []
+        insertionPreview = [:]
         fileGhostLabel = nil
         dropInfo = nil
         snapLine = nil
@@ -1382,10 +1426,10 @@ final class TimelineCanvas: NSView {
     override func draggingEnded(_ sender: NSDraggingInfo) { clearDrop() }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        _ = updateDrop(sender)
-        guard let info = dropInfo else { return false }
+        guard updateDrop(sender) == .copy, let info = dropInfo else { clearDrop(); return false }
         let urls = fileURLs(from: sender)
         let pending = ghosts
+        let activationDistance = insertionActivationDistance
         clearDrop()
         if !urls.isEmpty {
             let model = self.model
@@ -1397,16 +1441,15 @@ final class TimelineCanvas: NSView {
                     clips += model.makeClips(payload, at: t, videoTrack: info.video, audioTrack: info.audio)
                     t += model.payloadDuration(payload)
                 }
-                model.insert(clips)
+                guard model.insert(clips, activationDistance: activationDistance) else { return }
                 // Only the new timeline clips are picked, so Delete takes them off the timeline, not out of Media.
                 model.clearMediaPicks()
             }
             return true
         }
-        guard !pending.isEmpty else { return false }
-        model.insert(pending)
+        guard model.insert(pending, activationDistance: activationDistance) else { return false }
         model.dragPayload = nil
-        // Only the new timeline clips are picked, so Delete takes them off the timeline, not out of Media.
+        // Delete takes the newly inserted clips off the timeline, not out of Media.
         model.clearMediaPicks()
         window?.makeFirstResponder(self)
         return true
@@ -1438,7 +1481,12 @@ final class TimelineCanvas: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         defer { regradeLater() }
-        let project = model.project
+        var project = model.project
+        if let shifts = insertionPreview, !shifts.isEmpty {
+            for i in project.clips.indices {
+                if let shift = shifts[project.clips[i].id] { project.clips[i].start += shift }
+            }
+        }
         layout = TimelineLayout(project: project, rowHeight: view.rowHeight)
         let ruler = TimelineLayout.ruler
 
@@ -1461,7 +1509,7 @@ final class TimelineCanvas: NSView {
                 let hidden = project.captions?.hidden ?? false
                 (hidden ? Theme.NS.bg.blended(withFraction: 0.4, of: Theme.NS.lane)! : Theme.NS.lane).setFill()
                 lane.fill()
-                drawCaptions(ctx, lane: lane, dim: hidden)
+                drawCaptions(ctx, lane: lane, dim: hidden, project: project)
             }
         }
 
@@ -1493,16 +1541,17 @@ final class TimelineCanvas: NSView {
         let assetsByID = Dictionary(project.assets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let ghostIDs = Set(ghosts.map(\.id))
         // While ⌥-dragging, the originals stay put and the dragged ones are the copies.
-        let lifted = duplicating ? Set<UUID>() : Set(overrides.keys)
+        let blocked = insertionPreview == nil
+        let lifted = duplicating || blocked ? Set<UUID>() : Set(overrides.keys)
         for c in project.clips where !lifted.contains(c.id) {
             drawClip(c, ctx: ctx, alpha: lockedTracks.contains(c.trackID) ? 0.45 : 1,
                      lockedTracks: lockedTracks, assetsByID: assetsByID, ghostIDs: ghostIDs)
         }
         for c in overrides.values {
-            drawClip(c, ctx: ctx, alpha: 0.82, lockedTracks: lockedTracks, assetsByID: assetsByID, ghostIDs: ghostIDs)
+            drawClip(c, ctx: ctx, alpha: blocked ? 0.3 : 0.82, lockedTracks: lockedTracks, assetsByID: assetsByID, ghostIDs: ghostIDs)
         }
         for c in ghosts {
-            drawClip(c, ctx: ctx, alpha: 0.55, lockedTracks: lockedTracks, assetsByID: assetsByID, ghostIDs: ghostIDs)
+            drawClip(c, ctx: ctx, alpha: blocked ? 0.3 : 0.55, lockedTracks: lockedTracks, assetsByID: assetsByID, ghostIDs: ghostIDs)
         }
 
         // Transitions: skip both O(N^2) loops completely when the project has no transitions.
@@ -1663,9 +1712,9 @@ final class TimelineCanvas: NSView {
     }
 
     /// The captions as they'll be: while clips are dragged or trimmed, laid out from where they are now.
-    private var shownCaptions: [CaptionBlock] {
-        guard !overrides.isEmpty else { return model.captionBlocks }
-        var q = model.project
+    private func shownCaptions(in project: Project) -> [CaptionBlock] {
+        guard let shifts = insertionPreview, !shifts.isEmpty || !overrides.isEmpty else { return model.captionBlocks }
+        var q = project
         for (id, c) in overrides {
             if duplicating {
                 // ⌥-drag: the copies, as well as the originals where they were.
@@ -1679,8 +1728,8 @@ final class TimelineCanvas: NSView {
         return CaptionLayout.blocks(q) { model.media.transcript($0.id) }
     }
 
-    private func drawCaptions(_ ctx: CGContext, lane: CGRect, dim: Bool) {
-        let blocks = shownCaptions
+    private func drawCaptions(_ ctx: CGContext, lane: CGRect, dim: Bool, project: Project) {
+        let blocks = shownCaptions(in: project)
         if blocks.isEmpty {
             let note = model.captionsWaiting ? "Listening for what's said…"
                 : Transcripts.shared.unsupportedLanguage.map { "\($0) speech can't be transcribed on this Mac yet" }

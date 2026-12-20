@@ -277,417 +277,415 @@ final class EditorModel: ObservableObject {
         media.onStillLoaded = { [weak self] in self?.setNeedsRebuild() }
         media.onReverseReady = { [weak self] in self?.setNeedsRebuild() }
         media.onEnhanceReady = { [weak self] in self?.setNeedsRebuild() }
-        Task { await finishLaunch() }
+        Task {
+            await BaseVideo.load()
+            self.setNeedsRebuild()
+            // `--open <project.ghostcut>` loads a project at launch.
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--open"), args.count > i + 1 {
+                self.open(url: URL(fileURLWithPath: args[i + 1]))
+                if let j = args.firstIndex(of: "--seek"), args.count > j + 1, let t = Double(args[j + 1]) {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self.seek(to: t)
+                }
+                // `--pps N` (testing): the timeline zoomed to N points a second.
+                if let j = args.firstIndex(of: "--pps"), args.count > j + 1, let v = Double(args[j + 1]) {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self.setView(pps: CGFloat(v), scrollX: 0)
+                }
+                if let j = args.firstIndex(of: "--rows"), args.count > j + 1, let r = Double(args[j + 1]) {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self.setView(rowHeight: CGFloat(r))
+                    self.centerRows()
+                }
+                if args.contains("--select-first"), let first = self.project.clips.first {
+                    self.selection = self.project.unlocked(self.project.editingGroup([first.id]))
+                }
+                if args.contains("--reverse-first") { self.reverseSelection() }
+                if args.contains("--edit-marker"), let m = self.project.markerList.dropFirst().first {
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    self.editingMarker = m.id
+                }
+                // `--scrub-test` (testing): drags the playhead back and forth like a fast scrub, 60 moves a
+                // second, and times how far the shown frame falls behind.
+                // `--scrub-test [exact]` (testing): drags the playhead like a hand scrub (back and forth across
+                // a few seconds, 60 moves a second) and counts how often the viewer's picture changes.
+                // `--loop-test` (testing): plays the last two seconds on Loop, three times round, and reports
+                // the longest wait between new frames in the viewer at each wrap (a frame is ~17-42 ms).
+                if args.contains("--loop-test") {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    let d = self.project.duration
+                    self.loop = true
+                    // `--loop-test inout`: an in/out range in the middle instead of the whole timeline.
+                    if args.contains("inout") { self.mutate { $0.inPoint = d * 0.3; $0.outPoint = d * 0.3 + 1.5 } }
+                    self.seek(to: args.contains("inout") ? d * 0.3 + 1 : max(0, d - 2))
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    self.play()
+                    var lastShown = -1.0, lastChange = CACurrentMediaTime(), prevPlayhead = self.playhead
+                    var gaps: [(at: Double, gap: Double)] = [], wrapTimes: [Double] = []
+                    let t0 = CACurrentMediaTime()
+                    while CACurrentMediaTime() - t0 < 7.2 {
+                        try? await Task.sleep(nanoseconds: 2_000_000)
+                        let now = CACurrentMediaTime()
+                        if self.engine.shownTime != lastShown {
+                            if lastShown >= 0 { gaps.append((now, now - lastChange)) }
+                            lastShown = self.engine.shownTime
+                            lastChange = now
+                        }
+                        if self.playhead < prevPlayhead - 0.5 {
+                            wrapTimes.append(now)
+                            // What the viewer shows next, and where the playhead is, right after wrapping.
+                            var firstShown = self.engine.shownTime
+                            let ph = self.playhead
+                            for _ in 0..<50 where firstShown > ph + 0.5 { try? await Task.sleep(nanoseconds: 1_000_000); firstShown = self.engine.shownTime }
+                            FileHandle.standardError.write(String(format: "LOOP wrap: playhead %.4f, first frame shown %.4f (loop start %.4f)\n", ph, firstShown, self.loopSpan.start).data(using: .utf8)!)
+                        }
+                        prevPlayhead = self.playhead
+                    }
+                    let typical = gaps.map(\.gap).sorted()[gaps.count / 2]
+                    let wraps = wrapTimes.map { w in
+                        String(format: "%.0f ms", (gaps.filter { abs($0.at - w) < 0.5 }.map(\.gap).max() ?? 0) * 1000)
+                    }
+                    FileHandle.standardError.write(String(format: "LOOP typical frame %.0f ms\n", typical * 1000).data(using: .utf8)!)
+                    self.pause()
+                    FileHandle.standardError.write("LOOP wraps=\(wraps.count) longest gap at each: \(wraps.joined(separator: ", "))\n".data(using: .utf8)!)
+                    exit(0)
+                }
+                if args.contains("--scrub-test") {
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    // The made-ahead frames for what's on the timeline, unless testing without them.
+                    let made = Date()
+                    let videos = Set(self.project.clips.filter { $0.kind == .video }.compactMap(\.assetID))
+                    while !args.contains("exact"), !videos.allSatisfy({ self.media.scrubCache.has($0) }), Date().timeIntervalSince(made) < 120 {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                    }
+                    FileHandle.standardError.write(String(format: "SCRUB frames ready after %.1fs\n", Date().timeIntervalSince(made)).data(using: .utf8)!)
+                    let d = self.project.duration
+                    let exact = args.contains("exact")
+                    var last = -1.0, updates = 0
+                    let t0 = Date()
+                    for i in 0..<240 {
+                        let u = Double(i) / 60
+                        let t = min(d - 0.1, d * 0.2 + min(2.5, d * 0.35) * (1 - cos(u * 2.2)))
+                        if exact { self.seek(to: t) } else { self.scrub(to: t) }
+                        try? await Task.sleep(nanoseconds: 16_000_000)
+                        if self.engine.shownTime != last { updates += 1; last = self.engine.shownTime }
+                    }
+                    let secs = Date().timeIntervalSince(t0)
+                    let stop = Date()
+                    while abs(self.engine.shownTime - self.playhead) > 1.5 / self.project.fps, Date().timeIntervalSince(stop) < 3 {
+                        try? await Task.sleep(nanoseconds: 2_000_000)
+                    }
+                    FileHandle.standardError.write(String(format: "SCRUB %@: viewer updated %.0f times a second, exact frame %.0f ms after stopping (shown %.3f, playhead %.3f)\n",
+                                                          exact ? "exact" : "fast", Double(updates) / secs, Date().timeIntervalSince(stop) * 1000,
+                                                          self.engine.shownTime, self.playhead).data(using: .utf8)!)
+                    // The same moment, exact and from scrub frames: how far apart their colours are (0-255).
+                    if !exact, let still = self.engine.lastFrame {
+                        func mean(_ b: CVPixelBuffer) -> [Double] {
+                            CVPixelBufferLockBaseAddress(b, .readOnly)
+                            defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+                            let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+                            guard let base = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self) else { return [] }
+                            var sum = [0.0, 0.0, 0.0], n = 0.0
+                            for y in stride(from: 0, to: h, by: 8) { for x in stride(from: 0, to: w, by: 8) {
+                                let p = base + y * row + x * 4
+                                sum[0] += Double(p[2]); sum[1] += Double(p[1]); sum[2] += Double(p[0]); n += 1 } }
+                            return sum.map { $0 / n }
+                        }
+                        let a = mean(still)
+                        _ = self.engine.showScrubFrame(at: self.playhead, cache: self.media.scrubCache)
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+                        if let scrubbed = self.engine.lastFrame, scrubbed !== still {
+                            let b = mean(scrubbed)
+                            FileHandle.standardError.write(String(format: "SCRUB colour exact RGB %.1f %.1f %.1f, scrub frame %.1f %.1f %.1f\n",
+                                                                  a[0], a[1], a[2], b[0], b[1], b[2]).data(using: .utf8)!)
+                        }
+                        self.engine.endScrubFrames()
+                    }
+                    // One seek at a time, each to somewhere new: how long until its frame is on screen.
+                    var waits: [Double] = []
+                    for i in 0..<24 {
+                        let t = d * (0.1 + 0.8 * Double((i * 7) % 24) / 24)
+                        let asked = Date()
+                        if exact { self.seek(to: t) } else { self.scrub(to: t) }
+                        while abs(self.engine.shownTime - self.playhead) > (exact ? 1.5 / self.project.fps : 0.8), Date().timeIntervalSince(asked) < 2 {
+                            try? await Task.sleep(nanoseconds: 1_000_000)
+                        }
+                        waits.append(Date().timeIntervalSince(asked) * 1000)
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                    waits.sort()
+                    FileHandle.standardError.write(String(format: "SEEK %@: median %.0f ms, slowest %.0f ms (shown vs asked: %.3f / %.3f)\n", exact ? "exact" : "fast",
+                                                          waits[waits.count / 2], waits.last!, self.engine.shownTime, self.playhead).data(using: .utf8)!)
+                }
+                if args.contains("--show-export") { self.showExport = true }
+                if args.contains("--show-agents") { self.showAgents = true }
+                // `--import-test <file>` (testing): imports it and times its Media poster and a timeline frame.
+                // `--import-offer`: offering to match the sequence to it, as a drop does.
+                if let k = args.firstIndex(of: "--import-test"), args.count > k + 1 {
+                    let url = URL(fileURLWithPath: args[k + 1])
+                    let t0 = Date()
+                    self.importFiles([url], offerMatch: args.contains("--import-offer")) { assets in
+                        guard let a = assets.first else { return }
+                        FileHandle.standardError.write(String(format: "IMPORT imported %.2fs\n", Date().timeIntervalSince(t0)).data(using: .utf8)!)
+                        if args.contains("--to-timeline") {
+                            let payload = DragPayload.asset(a.id)
+                            self.insert(self.makeClips(payload, at: 0, videoTrack: self.project.videoTracks[0].id, audioTrack: self.project.audioTracks[0].id))
+                        }
+                        Task { @MainActor in
+                            var poster = false, frame = false
+                            while Date().timeIntervalSince(t0) < 120, !(poster && frame) {
+                                if !poster, self.media.posters[a.id] != nil {
+                                    poster = true
+                                    FileHandle.standardError.write(String(format: "IMPORT poster %.2fs\n", Date().timeIntervalSince(t0)).data(using: .utf8)!)
+                                }
+                                if !frame, self.media.thumbnail(asset: a.id, time: a.duration / 2) != nil {
+                                    frame = true
+                                    FileHandle.standardError.write(String(format: "IMPORT frame %.2fs\n", Date().timeIntervalSince(t0)).data(using: .utf8)!)
+                                }
+                                try? await Task.sleep(nanoseconds: 50_000_000)
+                            }
+                            if !poster { FileHandle.standardError.write("IMPORT poster never\n".data(using: .utf8)!) }
+                        }
+                    }
+                }
+                // `--switch-theme light` (testing): change the theme while running, as Settings does.
+                if let k = args.firstIndex(of: "--switch-theme"), args.count > k + 1, let theme = AppTheme(rawValue: args[k + 1]) {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    ThemeStore.shared.theme = theme
+                }
+                // `--scrub-test` (testing): how long a hover-scrub frame takes once the strips are made.
+                if args.contains("--scrub-test") {
+                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    for a in self.project.assets where a.kind == .video {
+                        var hits = 0
+                        let t0 = CACurrentMediaTime()
+                        for i in 0...100 where self.media.instantFrame(asset: a, at: Double(i) / 100) != nil { hits += 1 }
+                        let ms = (CACurrentMediaTime() - t0) * 1000 / 101
+                        FileHandle.standardError.write("SCRUB \(a.name) \(hits)/101 frames ready, \(String(format: "%.2f", ms)) ms each\n".data(using: .utf8)!)
+                    }
+                }
+                // `--media-menu header|empty` (testing): right-click the Media panel's header or the space under its list.
+                if let k = args.firstIndex(of: "--media-menu"), args.count > k + 1,
+                   let r = MagicAnchors.rect("libraryList"), let w = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    let at = args[k + 1] == "header" ? NSPoint(x: r.minX + 60, y: r.maxY + 22) : NSPoint(x: r.midX, y: r.minY + 30)
+                    if let e = NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                        DispatchQueue.main.async { w.sendEvent(e) }
+                    }
+                }
+                // `--toggle-time` (testing): switch Show time as a few times, as clicking it would.
+                if args.contains("--toggle-time") {
+                    for _ in 0..<4 {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        let before = self.playhead
+                        ThemeStore.shared.timeStyle = ThemeStore.shared.timeStyle == .simple ? .timecode : .simple
+                        var seen: [Double] = []
+                        for _ in 0..<6 { try? await Task.sleep(nanoseconds: 50_000_000); seen.append(self.playhead) }
+                        FileHandle.standardError.write("TOGGLE TIME \(ThemeStore.shared.timeStyle) playhead \(before) -> \(seen)\n".data(using: .utf8)!)
+                    }
+                }
+                // `--scenes <file>` (testing): what Vision sees in a video, every label it gives at 0.2 or more.
+                if let k = args.firstIndex(of: "--scenes"), args.count > k + 1 {
+                    let url = URL(fileURLWithPath: args[k + 1])
+                    let d = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 5
+                    let tags = await SceneTagStore.seeVideo(url, duration: d)
+                    let all = await SceneTagStore.allLabels(url, duration: d)
+                    FileHandle.standardError.write("SCENES kept: \(tags?.tags.map { "\($0.name) \($0.confidence)" }.joined(separator: ", ") ?? "-")\nSCENES all: \(all)\n".data(using: .utf8)!)
+                }
+                // `--transcribe <file>` (testing): hear a file and log its words with their times.
+                if let k = args.firstIndex(of: "--transcribe"), args.count > k + 1 {
+                    let url = URL(fileURLWithPath: args[k + 1])
+                    let t0 = Date()
+                    let heard = await Transcripts.transcribe(url)
+                    let t: Transcript? = { if case .heard(let x) = heard { return x } else { return nil } }()
+                    let words = t?.words.map { String(format: "%.2f-%.2f %@", $0.start, $0.end, $0.text) }.joined(separator: " | ") ?? "nil"
+                    FileHandle.standardError.write("TRANSCRIBE \(String(format: "%.1f", Date().timeIntervalSince(t0)))s [\(t?.language ?? "-")] \(words)\n".data(using: .utf8)!)
+                }
+                if args.contains("--play") { self.play() }
+                // `--captions-test <file> <out.png>` (testing): captions a clip of someone talking, logs the
+                // captions once what's said has been heard, and draws one over grey to the PNG.
+                if let k = args.firstIndex(of: "--captions-test"), args.count > k + 2 {
+                    self.importFiles([URL(fileURLWithPath: args[k + 1])], offerMatch: false) { assets in
+                        guard let a = assets.first else { return }
+                        let v = self.project.videoTracks[0].id, au = self.project.audioTracks[0].id
+                        self.insert(self.makeClips(.asset(a.id), at: 0, videoTrack: v, audioTrack: au))
+                        let n = self.addCaptions(to: [])
+                        Task { @MainActor in
+                            let t0 = CACurrentMediaTime()
+                            while self.captionBlocks.isEmpty, CACurrentMediaTime() - t0 < 120 {
+                                try? await Task.sleep(nanoseconds: 250_000_000)
+                            }
+                            let blocks = self.captionBlocks
+                            var log = "CAPTIONS clips=\(n) blocks=\(blocks.count) after \(Int(CACurrentMediaTime() - t0))s\n"
+                            for b in blocks { log += String(format: "  %.2f-%.2f  ", b.start, b.end) + b.text + "\n" }
+                            if let b = blocks.dropFirst().first ?? blocks.first, let track = self.project.captions {
+                                let size = CGSize(width: 1920, height: 1080)
+                                let layers = CaptionRenderer.layers([b], style: track.style)
+                                let t = b.words.count > 1 ? (b.words[1].start + b.words[1].end) / 2 : (b.start + b.end) / 2
+                                let grey = CIImage(color: CIColor(red: 0.45, green: 0.5, blue: 0.55)).cropped(to: CGRect(origin: .zero, size: size))
+                                let image = layers.first { t >= $0.start && t < $0.end }?.image(output: size).map { $0.composited(over: grey) } ?? grey
+                                if let cg = TimelineCompositor.context.createCGImage(image, from: CGRect(origin: .zero, size: size)) {
+                                    let rep = NSBitmapImageRep(cgImage: cg)
+                                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[k + 2]))
+                                }
+                            }
+                            // The AI's fix: the second caption retyped, the third taken out.
+                            if blocks.count >= 3 {
+                                let out = try? await MCPTools.call("set_captions", ["edit": [["at": (blocks[1].start + blocks[1].end) / 2, "text": "We made GhostCut"],
+                                                                                            ["at": blocks[2].start + 0.01, "text": ""]]], model: self, client: nil)
+                                let now = self.captionBlocks
+                                log += "CAPTIONS edit via set_captions: \(out == nil ? "failed" : "ok")\n"
+                                for b in now.prefix(4) { log += String(format: "  %.2f-%.2f  ", b.start, b.end) + b.text + "\n" }
+                            }
+                            FileHandle.standardError.write(log.data(using: .utf8)!)
+                        }
+                    }
+                }
+                // `--handoff-test <file>` (testing): plays two copies of a clip, moves the second while playing,
+                // and logs how evenly the playhead kept moving (the longest it stood still).
+                if let k = args.firstIndex(of: "--handoff-test"), args.count > k + 1 {
+                    self.importFiles([URL(fileURLWithPath: args[k + 1])], offerMatch: false) { assets in
+                        guard let a = assets.first else { return }
+                        let v = self.project.videoTracks[0].id, au = self.project.audioTracks[0].id
+                        let len = min(a.duration, 4)
+                        var clips = self.makeClips(.asset(a.id), at: 0, videoTrack: v, audioTrack: au)
+                        clips += self.makeClips(.asset(a.id), at: a.duration, videoTrack: v, audioTrack: au)
+                        self.insert(clips)
+                        // `--handoff-hdr`: in an HDR project.
+                        if args.contains("--handoff-hdr") { self.project.hdr = true }
+                        Task { @MainActor in
+                            // `--handoff-captions`: with the clips captioned (heard first).
+                            if args.contains("--handoff-captions") {
+                                self.addCaptions(to: [])
+                                if let url = self.media.soundURL(a.id) { _ = await Transcripts.shared.ready(url) }
+                                FileHandle.standardError.write("CAPTIONS \(self.captionBlocks.count)\n".data(using: .utf8)!)
+                            }
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            if args.contains("--handoff-loop") {
+                                self.project.inPoint = 0.5
+                                self.project.outPoint = 2.0
+                                self.loop = true
+                            }
+                            self.play()
+                            var samples: [(wall: Double, head: Double)] = []
+                            let t0 = CACurrentMediaTime()
+                            var moved = false, moves = 0
+                            var lastShown = -1.0, lastChange = CACurrentMediaTime(), frameGap = 0.0, backward = 0
+                            while CACurrentMediaTime() - t0 < 3.5 {
+                                if args.contains("--handoff-mute"), !moved, CACurrentMediaTime() - t0 > 1 {
+                                    // `--handoff-mute`: mutes and unmutes the first audio track instead.
+                                    moved = true
+                                    FileHandle.standardError.write("MUTE on\n".data(using: .utf8)!)
+                                    self.mutate { $0.audioTracks[0].muted = true }
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 700_000_000)
+                                        FileHandle.standardError.write("MUTE off\n".data(using: .utf8)!)
+                                        self.mutate { $0.audioTracks[0].muted = false }
+                                    }
+                                }
+                                if moves < (args.contains("--handoff-none") ? 0 : 3), CACurrentMediaTime() - t0 > 1 + Double(moves) * 0.8 {
+                                    moves += 1
+                                    moved = true
+                                    let second = self.project.clips.filter { $0.start > 0.5 }.map(\.id)
+                                    if args.contains("--handoff-track") {
+                                        // `--handoff-track`: the second copy goes up a track instead (V1→V2, A1→A2).
+                                        self.mutate { p in
+                                            let v2 = p.videoTracks[1].id, a2 = p.audioTracks[1].id
+                                            for id in second { if let i = p.index(of: id) { p.clips[i].trackID = p.clips[i].kind == .audio ? a2 : v2 } }
+                                        }
+                                    } else {
+                                        self.mutate { p in for id in second { if let i = p.index(of: id) { p.clips[i].start += 0.5 } } }
+                                    }
+                                }
+                                if CACurrentMediaTime() - t0 > 0.5 { samples.append((CACurrentMediaTime(), self.playhead)) }
+                                if CACurrentMediaTime() - t0 > 0.5, self.engine.shownTime != lastShown {
+                                    let now = CACurrentMediaTime()
+                                    if lastShown >= 0 { frameGap = max(frameGap, now - lastChange); if self.engine.shownTime < lastShown { backward += 1 } }
+                                    lastShown = self.engine.shownTime
+                                    lastChange = now
+                                }
+                                try? await Task.sleep(nanoseconds: 2_000_000)
+                            }
+                            var stall = 0.0, since = samples[0].wall
+                            for i in 1..<samples.count {
+                                if samples[i].head > samples[i - 1].head + 1e-6 { since = samples[i].wall } else { stall = max(stall, samples[i].wall - since) }
+                            }
+                            let drift = (samples.last!.head - samples[0].head) - (samples.last!.wall - samples[0].wall)
+                            FileHandle.standardError.write(String(format: "HANDOFF longest still %.0f ms, drift %.0f ms, playing=%@ len=%.1f, moves %d, longest between viewer frames %.0f ms, backward %d\n",
+                                                                  stall * 1000, drift * 1000, self.isPlaying ? "yes" : "no", len, moves, frameGap * 1000, backward).data(using: .utf8)!)
+                        }
+                    }
+                }
+                if args.contains("--magic") {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    LocalMagic.run("", model: self)
+                }
+                if args.contains("--magic-ask") {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    // `--magic-tab claude|chatgpt|local` picks the tab first.
+                    if let k = args.firstIndex(of: "--magic-tab"), args.count > k + 1, let tab = MagicAgent.Tab(rawValue: args[k + 1]) {
+                        MagicAgent.shared.tab = tab
+                    }
+                    MagicAgent.shared.asking = true
+                    // `--magic-reopen` (testing): close the popover and open it again, as after looking around.
+                    if args.contains("--magic-reopen") {
+                        try? await Task.sleep(nanoseconds: 2_500_000_000)
+                        MagicAgent.shared.asking = false
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        FileHandle.standardError.write("MAGIC REOPEN kept \"\(MagicAgent.shared.prompt)\"\n".data(using: .utf8)!)
+                        MagicAgent.shared.asking = true
+                    }
+                }
+                // `--magic-note` (testing): shows a sample finished note.
+                if args.contains("--magic-note") {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    MagicAgent.shared.note = MagicAgent.Note(agent: .chatgpt, text: "I cut it from 12 seconds to 8, took out the repeated shots, and timed the cuts to the music. Your library has no sound effects, so I couldn't add any.", changed: true, detail: "GPT-6.2-Sol · Low · 56s")
+                }
+                // `--magic-local "request"` (testing): Local Magic with a request, read on this Mac.
+                if let k = args.firstIndex(of: "--magic-local"), args.count > k + 1 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    LocalMagic.run(args[k + 1], model: self)
+                }
+                // `--magic-ai claude|chatgpt "request"` (testing): Magic with an AI, logged to stderr.
+                if let k = args.firstIndex(of: "--magic-ai"), args.count > k + 1,
+                   let kind = MagicAgent.Kind(rawValue: args[k + 1]) {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    let request = args.count > k + 2 && !args[k + 2].hasPrefix("--") ? args[k + 2] : ""
+                    MagicAgent.shared.start(request: request, with: kind, model: self)
+                }
+                if args.contains("--curve-menu") {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    let (menu, current) = CurveMenu.menu(selection: .easeIn, rising: true) { _ in }
+                    menu.popUp(positioning: current, at: NSPoint(x: 400, y: 600), in: nil)
+                }
+                // `--queue-exports <dir>`: queues a 4K HEVC and a WAV export, for checking the queue.
+                if let k = args.firstIndex(of: "--queue-exports"), args.count > k + 1 {
+                    let dir = URL(fileURLWithPath: args[k + 1])
+                    var video = ExportSettings()
+                    video.height = 2160
+                    video.codec = .hevc
+                    var audio = ExportSettings()
+                    audio.format = .wav
+                    self.exports.add(project: self.project, media: self.media, settings: video, url: dir.appendingPathComponent("queued_4k.mp4"))
+                    self.exports.add(project: self.project, media: self.media, settings: audio, url: dir.appendingPathComponent("queued.wav"))
+                }
+                if args.contains("--viewer-fullscreen") {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    self.toggleViewerFullScreen()
+                }
+            } else if !args.contains("--selftest") {
+                // Files that opened the app have arrived by the time launching ends.
+                for _ in 0..<100 where AppDelegate.shared?.launching == true { try? await Task.sleep(nanoseconds: 20_000_000) }
+                if !self.isBackground { self.restoreIfNeeded() }
+            }
+        }
         if audioScrub, !background { scrubber.warmUp() }
         if !CommandLine.arguments.contains("--selftest") {
             autosaveTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.autosaveIfIdle() }
             }
-        }
-    }
-
-    private func finishLaunch() async {
-        await BaseVideo.load()
-        self.setNeedsRebuild()
-        // `--open <project.ghostcut>` loads a project at launch.
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--open"), args.count > i + 1 {
-            self.open(url: URL(fileURLWithPath: args[i + 1]))
-            if let j = args.firstIndex(of: "--seek"), args.count > j + 1, let t = Double(args[j + 1]) {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                self.seek(to: t)
-            }
-            // `--pps N` (testing): the timeline zoomed to N points a second.
-            if let j = args.firstIndex(of: "--pps"), args.count > j + 1, let v = Double(args[j + 1]) {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                self.setView(pps: CGFloat(v), scrollX: 0)
-            }
-            if let j = args.firstIndex(of: "--rows"), args.count > j + 1, let r = Double(args[j + 1]) {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                self.setView(rowHeight: CGFloat(r))
-                self.centerRows()
-            }
-            if args.contains("--select-first"), let first = self.project.clips.first {
-                self.selection = self.project.unlocked(self.project.editingGroup([first.id]))
-            }
-            if args.contains("--reverse-first") { self.reverseSelection() }
-            if args.contains("--edit-marker"), let m = self.project.markerList.dropFirst().first {
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                self.editingMarker = m.id
-            }
-            // `--scrub-test` (testing): drags the playhead back and forth like a fast scrub, 60 moves a
-            // second, and times how far the shown frame falls behind.
-            // `--scrub-test [exact]` (testing): drags the playhead like a hand scrub (back and forth across
-            // a few seconds, 60 moves a second) and counts how often the viewer's picture changes.
-            // `--loop-test` (testing): plays the last two seconds on Loop, three times round, and reports
-            // the longest wait between new frames in the viewer at each wrap (a frame is ~17-42 ms).
-            if args.contains("--loop-test") {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                let d = self.project.duration
-                self.loop = true
-                // `--loop-test inout`: an in/out range in the middle instead of the whole timeline.
-                if args.contains("inout") { self.mutate { $0.inPoint = d * 0.3; $0.outPoint = d * 0.3 + 1.5 } }
-                self.seek(to: args.contains("inout") ? d * 0.3 + 1 : max(0, d - 2))
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                self.play()
-                var lastShown = -1.0, lastChange = CACurrentMediaTime(), prevPlayhead = self.playhead
-                var gaps: [(at: Double, gap: Double)] = [], wrapTimes: [Double] = []
-                let t0 = CACurrentMediaTime()
-                while CACurrentMediaTime() - t0 < 7.2 {
-                    try? await Task.sleep(nanoseconds: 2_000_000)
-                    let now = CACurrentMediaTime()
-                    if self.engine.shownTime != lastShown {
-                        if lastShown >= 0 { gaps.append((now, now - lastChange)) }
-                        lastShown = self.engine.shownTime
-                        lastChange = now
-                    }
-                    if self.playhead < prevPlayhead - 0.5 {
-                        wrapTimes.append(now)
-                        // What the viewer shows next, and where the playhead is, right after wrapping.
-                        var firstShown = self.engine.shownTime
-                        let ph = self.playhead
-                        for _ in 0..<50 where firstShown > ph + 0.5 { try? await Task.sleep(nanoseconds: 1_000_000); firstShown = self.engine.shownTime }
-                        FileHandle.standardError.write(String(format: "LOOP wrap: playhead %.4f, first frame shown %.4f (loop start %.4f)\n", ph, firstShown, self.loopSpan.start).data(using: .utf8)!)
-                    }
-                    prevPlayhead = self.playhead
-                }
-                let typical = gaps.map(\.gap).sorted()[gaps.count / 2]
-                let wraps = wrapTimes.map { w in
-                    String(format: "%.0f ms", (gaps.filter { abs($0.at - w) < 0.5 }.map(\.gap).max() ?? 0) * 1000)
-                }
-                FileHandle.standardError.write(String(format: "LOOP typical frame %.0f ms\n", typical * 1000).data(using: .utf8)!)
-                self.pause()
-                FileHandle.standardError.write("LOOP wraps=\(wraps.count) longest gap at each: \(wraps.joined(separator: ", "))\n".data(using: .utf8)!)
-                exit(0)
-            }
-            if args.contains("--scrub-test") {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                // The made-ahead frames for what's on the timeline, unless testing without them.
-                let made = Date()
-                let videos = Set(self.project.clips.filter { $0.kind == .video }.compactMap(\.assetID))
-                while !args.contains("exact"), !videos.allSatisfy({ self.media.scrubCache.has($0) }), Date().timeIntervalSince(made) < 120 {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                }
-                FileHandle.standardError.write(String(format: "SCRUB frames ready after %.1fs\n", Date().timeIntervalSince(made)).data(using: .utf8)!)
-                let d = self.project.duration
-                let exact = args.contains("exact")
-                var last = -1.0, updates = 0
-                let t0 = Date()
-                for i in 0..<240 {
-                    let u = Double(i) / 60
-                    let t = min(d - 0.1, d * 0.2 + min(2.5, d * 0.35) * (1 - cos(u * 2.2)))
-                    if exact { self.seek(to: t) } else { self.scrub(to: t) }
-                    try? await Task.sleep(nanoseconds: 16_000_000)
-                    if self.engine.shownTime != last { updates += 1; last = self.engine.shownTime }
-                }
-                let secs = Date().timeIntervalSince(t0)
-                let stop = Date()
-                while abs(self.engine.shownTime - self.playhead) > 1.5 / self.project.fps, Date().timeIntervalSince(stop) < 3 {
-                    try? await Task.sleep(nanoseconds: 2_000_000)
-                }
-                FileHandle.standardError.write(String(format: "SCRUB %@: viewer updated %.0f times a second, exact frame %.0f ms after stopping (shown %.3f, playhead %.3f)\n",
-                                                      exact ? "exact" : "fast", Double(updates) / secs, Date().timeIntervalSince(stop) * 1000,
-                                                      self.engine.shownTime, self.playhead).data(using: .utf8)!)
-                // The same moment, exact and from scrub frames: how far apart their colours are (0-255).
-                if !exact, let still = self.engine.lastFrame {
-                    func mean(_ b: CVPixelBuffer) -> [Double] {
-                        CVPixelBufferLockBaseAddress(b, .readOnly)
-                        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
-                        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
-                        guard let base = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self) else { return [] }
-                        var sum = [0.0, 0.0, 0.0], n = 0.0
-                        for y in stride(from: 0, to: h, by: 8) { for x in stride(from: 0, to: w, by: 8) {
-                            let p = base + y * row + x * 4
-                            sum[0] += Double(p[2]); sum[1] += Double(p[1]); sum[2] += Double(p[0]); n += 1 } }
-                        return sum.map { $0 / n }
-                    }
-                    let a = mean(still)
-                    _ = self.engine.showScrubFrame(at: self.playhead, cache: self.media.scrubCache)
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    if let scrubbed = self.engine.lastFrame, scrubbed !== still {
-                        let b = mean(scrubbed)
-                        FileHandle.standardError.write(String(format: "SCRUB colour exact RGB %.1f %.1f %.1f, scrub frame %.1f %.1f %.1f\n",
-                                                              a[0], a[1], a[2], b[0], b[1], b[2]).data(using: .utf8)!)
-                    }
-                    self.engine.endScrubFrames()
-                }
-                // One seek at a time, each to somewhere new: how long until its frame is on screen.
-                var waits: [Double] = []
-                for i in 0..<24 {
-                    let t = d * (0.1 + 0.8 * Double((i * 7) % 24) / 24)
-                    let asked = Date()
-                    if exact { self.seek(to: t) } else { self.scrub(to: t) }
-                    while abs(self.engine.shownTime - self.playhead) > (exact ? 1.5 / self.project.fps : 0.8), Date().timeIntervalSince(asked) < 2 {
-                        try? await Task.sleep(nanoseconds: 1_000_000)
-                    }
-                    waits.append(Date().timeIntervalSince(asked) * 1000)
-                    try? await Task.sleep(nanoseconds: 200_000_000)
-                }
-                waits.sort()
-                FileHandle.standardError.write(String(format: "SEEK %@: median %.0f ms, slowest %.0f ms (shown vs asked: %.3f / %.3f)\n", exact ? "exact" : "fast",
-                                                      waits[waits.count / 2], waits.last!, self.engine.shownTime, self.playhead).data(using: .utf8)!)
-            }
-            if args.contains("--show-export") { self.showExport = true }
-            if args.contains("--show-agents") { self.showAgents = true }
-            // `--import-test <file>` (testing): imports it and times its Media poster and a timeline frame.
-            // `--import-offer`: offering to match the sequence to it, as a drop does.
-            if let k = args.firstIndex(of: "--import-test"), args.count > k + 1 {
-                let url = URL(fileURLWithPath: args[k + 1])
-                let t0 = Date()
-                self.importFiles([url], offerMatch: args.contains("--import-offer")) { assets in
-                    guard let a = assets.first else { return }
-                    FileHandle.standardError.write(String(format: "IMPORT imported %.2fs\n", Date().timeIntervalSince(t0)).data(using: .utf8)!)
-                    if args.contains("--to-timeline") {
-                        let payload = DragPayload.asset(a.id)
-                        self.insert(self.makeClips(payload, at: 0, videoTrack: self.project.videoTracks[0].id, audioTrack: self.project.audioTracks[0].id))
-                    }
-                    Task { @MainActor in
-                        var poster = false, frame = false
-                        while Date().timeIntervalSince(t0) < 120, !(poster && frame) {
-                            if !poster, self.media.posters[a.id] != nil {
-                                poster = true
-                                FileHandle.standardError.write(String(format: "IMPORT poster %.2fs\n", Date().timeIntervalSince(t0)).data(using: .utf8)!)
-                            }
-                            if !frame, self.media.thumbnail(asset: a.id, time: a.duration / 2) != nil {
-                                frame = true
-                                FileHandle.standardError.write(String(format: "IMPORT frame %.2fs\n", Date().timeIntervalSince(t0)).data(using: .utf8)!)
-                            }
-                            try? await Task.sleep(nanoseconds: 50_000_000)
-                        }
-                        if !poster { FileHandle.standardError.write("IMPORT poster never\n".data(using: .utf8)!) }
-                    }
-                }
-            }
-            // `--switch-theme light` (testing): change the theme while running, as Settings does.
-            if let k = args.firstIndex(of: "--switch-theme"), args.count > k + 1, let theme = AppTheme(rawValue: args[k + 1]) {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                ThemeStore.shared.theme = theme
-            }
-            // `--scrub-test` (testing): how long a hover-scrub frame takes once the strips are made.
-            if args.contains("--scrub-test") {
-                try? await Task.sleep(nanoseconds: 12_000_000_000)
-                for a in self.project.assets where a.kind == .video {
-                    var hits = 0
-                    let t0 = CACurrentMediaTime()
-                    for i in 0...100 where self.media.instantFrame(asset: a, at: Double(i) / 100) != nil { hits += 1 }
-                    let ms = (CACurrentMediaTime() - t0) * 1000 / 101
-                    FileHandle.standardError.write("SCRUB \(a.name) \(hits)/101 frames ready, \(String(format: "%.2f", ms)) ms each\n".data(using: .utf8)!)
-                }
-            }
-            // `--media-menu header|empty` (testing): right-click the Media panel's header or the space under its list.
-            if let k = args.firstIndex(of: "--media-menu"), args.count > k + 1,
-               let r = MagicAnchors.rect("libraryList"), let w = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                let at = args[k + 1] == "header" ? NSPoint(x: r.minX + 60, y: r.maxY + 22) : NSPoint(x: r.midX, y: r.minY + 30)
-                if let e = NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                              windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                    DispatchQueue.main.async { w.sendEvent(e) }
-                }
-            }
-            // `--toggle-time` (testing): switch Show time as a few times, as clicking it would.
-            if args.contains("--toggle-time") {
-                for _ in 0..<4 {
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    let before = self.playhead
-                    ThemeStore.shared.timeStyle = ThemeStore.shared.timeStyle == .simple ? .timecode : .simple
-                    var seen: [Double] = []
-                    for _ in 0..<6 { try? await Task.sleep(nanoseconds: 50_000_000); seen.append(self.playhead) }
-                    FileHandle.standardError.write("TOGGLE TIME \(ThemeStore.shared.timeStyle) playhead \(before) -> \(seen)\n".data(using: .utf8)!)
-                }
-            }
-            // `--scenes <file>` (testing): what Vision sees in a video, every label it gives at 0.2 or more.
-            if let k = args.firstIndex(of: "--scenes"), args.count > k + 1 {
-                let url = URL(fileURLWithPath: args[k + 1])
-                let d = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 5
-                let tags = await SceneTagStore.seeVideo(url, duration: d)
-                let all = await SceneTagStore.allLabels(url, duration: d)
-                FileHandle.standardError.write("SCENES kept: \(tags?.tags.map { "\($0.name) \($0.confidence)" }.joined(separator: ", ") ?? "-")\nSCENES all: \(all)\n".data(using: .utf8)!)
-            }
-            // `--transcribe <file>` (testing): hear a file and log its words with their times.
-            if let k = args.firstIndex(of: "--transcribe"), args.count > k + 1 {
-                let url = URL(fileURLWithPath: args[k + 1])
-                let t0 = Date()
-                let heard = await Transcripts.transcribe(url)
-                let t: Transcript? = { if case .heard(let x) = heard { return x } else { return nil } }()
-                let words = t?.words.map { String(format: "%.2f-%.2f %@", $0.start, $0.end, $0.text) }.joined(separator: " | ") ?? "nil"
-                FileHandle.standardError.write("TRANSCRIBE \(String(format: "%.1f", Date().timeIntervalSince(t0)))s [\(t?.language ?? "-")] \(words)\n".data(using: .utf8)!)
-            }
-            if args.contains("--play") { self.play() }
-            // `--captions-test <file> <out.png>` (testing): captions a clip of someone talking, logs the
-            // captions once what's said has been heard, and draws one over grey to the PNG.
-            if let k = args.firstIndex(of: "--captions-test"), args.count > k + 2 {
-                self.importFiles([URL(fileURLWithPath: args[k + 1])], offerMatch: false) { assets in
-                    guard let a = assets.first else { return }
-                    let v = self.project.videoTracks[0].id, au = self.project.audioTracks[0].id
-                    self.insert(self.makeClips(.asset(a.id), at: 0, videoTrack: v, audioTrack: au))
-                    let n = self.addCaptions(to: [])
-                    Task { @MainActor in
-                        let t0 = CACurrentMediaTime()
-                        while self.captionBlocks.isEmpty, CACurrentMediaTime() - t0 < 120 {
-                            try? await Task.sleep(nanoseconds: 250_000_000)
-                        }
-                        let blocks = self.captionBlocks
-                        var log = "CAPTIONS clips=\(n) blocks=\(blocks.count) after \(Int(CACurrentMediaTime() - t0))s\n"
-                        for b in blocks { log += String(format: "  %.2f-%.2f  ", b.start, b.end) + b.text + "\n" }
-                        if let b = blocks.dropFirst().first ?? blocks.first, let track = self.project.captions {
-                            let size = CGSize(width: 1920, height: 1080)
-                            let layers = CaptionRenderer.layers([b], style: track.style)
-                            let t = b.words.count > 1 ? (b.words[1].start + b.words[1].end) / 2 : (b.start + b.end) / 2
-                            let grey = CIImage(color: CIColor(red: 0.45, green: 0.5, blue: 0.55)).cropped(to: CGRect(origin: .zero, size: size))
-                            let image = layers.first { t >= $0.start && t < $0.end }?.image(output: size).map { $0.composited(over: grey) } ?? grey
-                            if let cg = TimelineCompositor.context.createCGImage(image, from: CGRect(origin: .zero, size: size)) {
-                                let rep = NSBitmapImageRep(cgImage: cg)
-                                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[k + 2]))
-                            }
-                        }
-                        // The AI's fix: the second caption retyped, the third taken out.
-                        if blocks.count >= 3 {
-                            let out = try? await MCPTools.call("set_captions", ["edit": [["at": (blocks[1].start + blocks[1].end) / 2, "text": "We made GhostCut"],
-                                                                                        ["at": blocks[2].start + 0.01, "text": ""]]], model: self, client: nil)
-                            let now = self.captionBlocks
-                            log += "CAPTIONS edit via set_captions: \(out == nil ? "failed" : "ok")\n"
-                            for b in now.prefix(4) { log += String(format: "  %.2f-%.2f  ", b.start, b.end) + b.text + "\n" }
-                        }
-                        FileHandle.standardError.write(log.data(using: .utf8)!)
-                    }
-                }
-            }
-            // `--handoff-test <file>` (testing): plays two copies of a clip, moves the second while playing,
-            // and logs how evenly the playhead kept moving (the longest it stood still).
-            if let k = args.firstIndex(of: "--handoff-test"), args.count > k + 1 {
-                self.importFiles([URL(fileURLWithPath: args[k + 1])], offerMatch: false) { assets in
-                    guard let a = assets.first else { return }
-                    let v = self.project.videoTracks[0].id, au = self.project.audioTracks[0].id
-                    let len = min(a.duration, 4)
-                    var clips = self.makeClips(.asset(a.id), at: 0, videoTrack: v, audioTrack: au)
-                    clips += self.makeClips(.asset(a.id), at: a.duration, videoTrack: v, audioTrack: au)
-                    self.insert(clips)
-                    // `--handoff-hdr`: in an HDR project.
-                    if args.contains("--handoff-hdr") { self.project.hdr = true }
-                    Task { @MainActor in
-                        // `--handoff-captions`: with the clips captioned (heard first).
-                        if args.contains("--handoff-captions") {
-                            self.addCaptions(to: [])
-                            if let url = self.media.soundURL(a.id) { _ = await Transcripts.shared.ready(url) }
-                            FileHandle.standardError.write("CAPTIONS \(self.captionBlocks.count)\n".data(using: .utf8)!)
-                        }
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        if args.contains("--handoff-loop") {
-                            self.project.inPoint = 0.5
-                            self.project.outPoint = 2.0
-                            self.loop = true
-                        }
-                        self.play()
-                        var samples: [(wall: Double, head: Double)] = []
-                        let t0 = CACurrentMediaTime()
-                        var moved = false, moves = 0
-                        var lastShown = -1.0, lastChange = CACurrentMediaTime(), frameGap = 0.0, backward = 0
-                        while CACurrentMediaTime() - t0 < 3.5 {
-                            if args.contains("--handoff-mute"), !moved, CACurrentMediaTime() - t0 > 1 {
-                                // `--handoff-mute`: mutes and unmutes the first audio track instead.
-                                moved = true
-                                FileHandle.standardError.write("MUTE on\n".data(using: .utf8)!)
-                                self.mutate { $0.audioTracks[0].muted = true }
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 700_000_000)
-                                    FileHandle.standardError.write("MUTE off\n".data(using: .utf8)!)
-                                    self.mutate { $0.audioTracks[0].muted = false }
-                                }
-                            }
-                            if moves < (args.contains("--handoff-none") ? 0 : 3), CACurrentMediaTime() - t0 > 1 + Double(moves) * 0.8 {
-                                moves += 1
-                                moved = true
-                                let second = self.project.clips.filter { $0.start > 0.5 }.map(\.id)
-                                if args.contains("--handoff-track") {
-                                    // `--handoff-track`: the second copy goes up a track instead (V1→V2, A1→A2).
-                                    self.mutate { p in
-                                        let v2 = p.videoTracks[1].id, a2 = p.audioTracks[1].id
-                                        for id in second { if let i = p.index(of: id) { p.clips[i].trackID = p.clips[i].kind == .audio ? a2 : v2 } }
-                                    }
-                                } else {
-                                    self.mutate { p in for id in second { if let i = p.index(of: id) { p.clips[i].start += 0.5 } } }
-                                }
-                            }
-                            if CACurrentMediaTime() - t0 > 0.5 { samples.append((CACurrentMediaTime(), self.playhead)) }
-                            if CACurrentMediaTime() - t0 > 0.5, self.engine.shownTime != lastShown {
-                                let now = CACurrentMediaTime()
-                                if lastShown >= 0 { frameGap = max(frameGap, now - lastChange); if self.engine.shownTime < lastShown { backward += 1 } }
-                                lastShown = self.engine.shownTime
-                                lastChange = now
-                            }
-                            try? await Task.sleep(nanoseconds: 2_000_000)
-                        }
-                        var stall = 0.0, since = samples[0].wall
-                        for i in 1..<samples.count {
-                            if samples[i].head > samples[i - 1].head + 1e-6 { since = samples[i].wall } else { stall = max(stall, samples[i].wall - since) }
-                        }
-                        let drift = (samples.last!.head - samples[0].head) - (samples.last!.wall - samples[0].wall)
-                        FileHandle.standardError.write(String(format: "HANDOFF longest still %.0f ms, drift %.0f ms, playing=%@ len=%.1f, moves %d, longest between viewer frames %.0f ms, backward %d\n",
-                                                              stall * 1000, drift * 1000, self.isPlaying ? "yes" : "no", len, moves, frameGap * 1000, backward).data(using: .utf8)!)
-                    }
-                }
-            }
-            if args.contains("--magic") {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                LocalMagic.run("", model: self)
-            }
-            if args.contains("--magic-ask") {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                // `--magic-tab claude|chatgpt|local` picks the tab first.
-                if let k = args.firstIndex(of: "--magic-tab"), args.count > k + 1, let tab = MagicAgent.Tab(rawValue: args[k + 1]) {
-                    MagicAgent.shared.tab = tab
-                }
-                MagicAgent.shared.asking = true
-                // `--magic-reopen` (testing): close the popover and open it again, as after looking around.
-                if args.contains("--magic-reopen") {
-                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                    MagicAgent.shared.asking = false
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    FileHandle.standardError.write("MAGIC REOPEN kept \"\(MagicAgent.shared.prompt)\"\n".data(using: .utf8)!)
-                    MagicAgent.shared.asking = true
-                }
-            }
-            // `--magic-note` (testing): shows a sample finished note.
-            if args.contains("--magic-note") {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                MagicAgent.shared.note = MagicAgent.Note(agent: .chatgpt, text: "I cut it from 12 seconds to 8, took out the repeated shots, and timed the cuts to the music. Your library has no sound effects, so I couldn't add any.", changed: true, detail: "GPT-6.2-Sol · Low · 56s")
-            }
-            // `--magic-local "request"` (testing): Local Magic with a request, read on this Mac.
-            if let k = args.firstIndex(of: "--magic-local"), args.count > k + 1 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                LocalMagic.run(args[k + 1], model: self)
-            }
-            // `--magic-ai claude|chatgpt "request"` (testing): Magic with an AI, logged to stderr.
-            if let k = args.firstIndex(of: "--magic-ai"), args.count > k + 1,
-               let kind = MagicAgent.Kind(rawValue: args[k + 1]) {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                let request = args.count > k + 2 && !args[k + 2].hasPrefix("--") ? args[k + 2] : ""
-                MagicAgent.shared.start(request: request, with: kind, model: self)
-            }
-            if args.contains("--curve-menu") {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                let (menu, current) = CurveMenu.menu(selection: .easeIn, rising: true) { _ in }
-                menu.popUp(positioning: current, at: NSPoint(x: 400, y: 600), in: nil)
-            }
-            // `--queue-exports <dir>`: queues a 4K HEVC and a WAV export, for checking the queue.
-            if let k = args.firstIndex(of: "--queue-exports"), args.count > k + 1 {
-                let dir = URL(fileURLWithPath: args[k + 1])
-                var video = ExportSettings()
-                video.height = 2160
-                video.codec = .hevc
-                var audio = ExportSettings()
-                audio.format = .wav
-                self.exports.add(project: self.project, media: self.media, settings: video, url: dir.appendingPathComponent("queued_4k.mp4"))
-                self.exports.add(project: self.project, media: self.media, settings: audio, url: dir.appendingPathComponent("queued.wav"))
-            }
-            if args.contains("--viewer-fullscreen") {
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                self.toggleViewerFullScreen()
-            }
-        } else if !args.contains("--selftest") {
-            // Files that opened the app have arrived by the time launching ends.
-            for _ in 0..<100 where AppDelegate.shared?.launching == true { try? await Task.sleep(nanoseconds: 20_000_000) }
-            if !self.isBackground { self.restoreIfNeeded() }
         }
     }
 
@@ -2140,15 +2138,26 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    func insert(_ clips: [Clip]) {
-        guard !clips.isEmpty else { return }
+    @discardableResult
+    func insert(_ clips: [Clip], moving: Bool = false, importing assets: [MediaAsset] = [], activationDistance: Double = 0) -> Bool {
+        guard !clips.isEmpty else { return false }
         let ids = Set(clips.map(\.id))
+        let replacing = moving ? ids : []
+        guard !moving || project.clips.filter({ ids.contains($0.id) }).count == clips.count,
+              let shifts = project.shiftsForInsertion(clips, replacing: replacing, activationDistance: activationDistance) else { return false }
         mutate { p in
-            p.clips.append(contentsOf: clips)
+            p.assets.append(contentsOf: assets)
+            let moved = moving ? Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) }) : [:]
+            for i in p.clips.indices {
+                let id = p.clips[i].id
+                if let clip = moved[id] { p.clips[i] = clip }
+                if let shift = shifts[id] { p.clips[i].start += shift }
+            }
+            if !moving { p.clips.append(contentsOf: clips) }
             p.materializeTokens()
-            p.resolveOverlaps(keeping: ids)
         }
-        selection = ids
+        if !moving { selection = ids }
+        return true
     }
 
     func addAtPlayhead(_ payload: DragPayload) {
@@ -2861,14 +2870,13 @@ final class EditorModel: ObservableObject {
         deleteSelection()
     }
 
-    /// Pastes at the playhead, on the same tracks, over whatever is there (like Premiere), and moves
-    /// the playhead to the end of what was pasted.
+    /// Pastes at the playhead on the same tracks, making room if necessary, and seeks to the end of the paste.
     func paste() {
         let board = Self.clipboard
         guard !board.clips.isEmpty else { return }
         if board.source === self {
             let copies = placed(board.clips, at: playhead)
-            insert(copies)
+            guard insert(copies) else { return }
             if let end = copies.map(\.end).max() { seek(to: end) }
             return
         }
@@ -2899,14 +2907,7 @@ final class EditorModel: ObservableObject {
             return c
         }
         let copies = placed(clips, at: playhead)
-        let ids = Set(copies.map(\.id))
-        mutate { p in
-            p.assets.append(contentsOf: added)
-            p.clips.append(contentsOf: copies)
-            p.materializeTokens()
-            p.resolveOverlaps(keeping: ids)
-        }
-        selection = ids
+        guard insert(copies, importing: added) else { return }
         if let end = copies.map(\.end).max() { seek(to: end) }
         if !added.isEmpty {
             media.expect(added)

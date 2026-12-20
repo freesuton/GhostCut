@@ -6,6 +6,7 @@ target_include_directories(gc-separate PRIVATE "${ORT}/include" "${DR_WAV}")
 find_library(runtime NAMES onnxruntime PATHS "${ORT}/lib" NO_DEFAULT_PATH REQUIRED)
 target_link_libraries(gc-separate PRIVATE "${runtime}")
 if(APPLE)
+    target_link_libraries(gc-separate PRIVATE "-framework Accelerate")
     set_target_properties(gc-separate PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@executable_path/../Frameworks")
 elseif(WIN32)
     add_custom_command(TARGET gc-separate POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different

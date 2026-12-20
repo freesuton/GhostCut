@@ -126,7 +126,31 @@ enum AudioEnhancer {
 
     // MARK: Steps
 
-    static func decode(asset: AVAsset, track: AVAssetTrack, to url: URL) throws {
+    static func decode(asset: AVAsset, track: AVAssetTrack, to url: URL, samples: Range<Int64>? = nil) throws {
+        // AVAssetReader can report an exact mid-stream timestamp for AAC while
+        // returning PCM one packet late. Use sample-accurate file seeks for
+        // single-track 48 kHz stereo. For other AAC layouts decode from the
+        // start and discard early packets before writing or running inference.
+        var readFromStart = false
+        if let samples, samples.lowerBound > 0,
+           let description = track.formatDescriptions.first,
+           CMFormatDescriptionGetMediaSubType(description as! CMAudioFormatDescription) == kAudioFormatMPEG4AAC {
+            if let source = asset as? AVURLAsset, track.timeRange.start == .zero,
+               track.segments.count == 1, asset.tracks(withMediaType: .audio).count == 1,
+               let file = try? AVAudioFile(forReading: source.url),
+               file.processingFormat.sampleRate == rate, file.processingFormat.channelCount == 2,
+               samples.upperBound <= file.length {
+                do {
+                    try copyInterval(samples, from: file, to: url)
+                    return
+                } catch {
+                    try check()
+                    // Some containers expose a track but do not support file seeking.
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+            readFromStart = true
+        }
         guard let reader = try? AVAssetReader(asset: asset) else { throw Failure(message: "Couldn't read the sound.") }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
@@ -134,25 +158,38 @@ enum AudioEnhancer {
         ])
         output.alwaysCopiesSampleData = false
         reader.add(output)
+        if let samples {
+            let scale = CMTimeScale(rate)
+            reader.timeRange = CMTimeRange(start: CMTime(value: readFromStart ? 0 : samples.lowerBound, timescale: scale),
+                                           end: CMTime(value: samples.upperBound, timescale: scale))
+        }
         guard reader.startReading() else { throw Failure(message: "Couldn't read the sound.") }
         var settings = format.settings
         if url.pathExtension == "wav" { settings[AVLinearPCMIsNonInterleaved] = false }
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         var written: AVAudioFramePosition = 0
-        while let sample = output.copyNextSampleBuffer() {
+        let origin = samples?.lowerBound ?? 0
+        let limit = samples.map { $0.upperBound - $0.lowerBound } ?? Int64.max
+        while written < limit, let sample = output.copyNextSampleBuffer() {
+            try check()
             guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
             // Lined up with the file's time: silence first if this starts later than where the file has got to.
-            let at = AVAudioFramePosition((CMSampleBufferGetPresentationTimeStamp(sample).seconds * rate).rounded())
+            let at = AVAudioFramePosition((CMSampleBufferGetPresentationTimeStamp(sample).seconds * rate).rounded()) - origin
+            if at >= limit { break }
             if at > written + 1 {
                 try writeSilence(Int(at - written), to: file)
                 written = at
             }
-            let length = CMBlockBufferGetDataLength(block)
-            let frames = length / 8
+            // Seekable compressed inputs can return the packet straddling the cut.
+            let skip = samples == nil ? 0 : max(0, Int(written - at))
+            let frames = min(CMBlockBufferGetDataLength(block) / 8 - skip, Int(limit - written))
             guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { continue }
             buffer.frameLength = AVAudioFrameCount(frames)
             var data = [Float](repeating: 0, count: frames * 2)
-            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+            let status = data.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(block, atOffset: skip * 8, dataLength: frames * 8, destination: $0.baseAddress!)
+            }
+            guard status == noErr else { throw Failure(message: "Couldn't copy the audio samples.") }
             let l = buffer.floatChannelData![0], r = buffer.floatChannelData![1]
             for i in 0..<frames { l[i] = data[i * 2]; r[i] = data[i * 2 + 1] }
             try file.write(from: buffer)
@@ -160,11 +197,34 @@ enum AudioEnhancer {
             try check()
         }
         if reader.status == .failed { throw Failure(message: "Couldn't read the sound.") }
+        if samples != nil && written < limit {
+            // A linked picture may outlast its audio. Keep the clip clock aligned, including in reverse.
+            try writeSilence(Int(limit - written), to: file)
+        }
+    }
+
+    private static func copyInterval(_ samples: Range<Int64>, from input: AVAudioFile, to url: URL) throws {
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let output = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 32768) else {
+            throw Failure(message: "Couldn't allocate audio buffer.")
+        }
+        input.framePosition = samples.lowerBound
+        var remaining = samples.upperBound - samples.lowerBound
+        while remaining > 0 {
+            try check()
+            try input.read(into: buffer, frameCount: AVAudioFrameCount(min(remaining, Int64(buffer.frameCapacity))))
+            guard buffer.frameLength > 0 else { throw Failure(message: "Incomplete audio interval.") }
+            try output.write(from: buffer)
+            remaining -= Int64(buffer.frameLength)
+        }
     }
 
     private static func writeSilence(_ frames: Int, to file: AVAudioFile) throws {
         var left = frames
         while left > 0 {
+            try check()
             let n = min(left, 1 << 15)
             let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n))!
             b.frameLength = AVAudioFrameCount(n)

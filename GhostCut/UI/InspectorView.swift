@@ -459,10 +459,7 @@ struct InspectorView: View {
             }
         }
 
-        let links = Set(visual.filter { $0.kind == .video }.compactMap(\.linkID))
-        let sounds = model.project.clips.filter { c in
-            c.kind == .audio && (ids.contains(c.id) || c.linkID.map(links.contains) == true)
-        }
+        let sounds = model.project.audioSeparationClips(for: ids)
         if !sounds.isEmpty {
             AudioSeparationSection(model: model, store: model.media.separation, clips: sounds)
         }
@@ -2267,28 +2264,24 @@ private struct AudioSeparationSection: View {
     @ObservedObject var store: AudioSeparationStore
     let clips: [Clip]
 
-    private var keys: Set<SeparationKey> { Set(clips.compactMap(SeparationKey.init)) }
+    private var keys: Set<SeparationKey> { Set(clips.compactMap { SeparationKey($0, in: model.project) }) }
     private var locked: Bool { clips.contains { model.project.isLocked($0.trackID) } }
 
     private func apply(_ mode: VoiceIsolation.Mode?) {
-        let ids = Set(clips.map(\.id))
-        model.mutate { p in
-            for i in p.clips.indices where ids.contains(p.clips[i].id) {
-                guard !p.isLocked(p.clips[i].trackID) else { continue }
-                p.clips[i].voiceIsolation = mode.map { VoiceIsolation(mode: $0) }
-            }
-        }
+        model.setAudioSeparation(mode, for: Set(clips.map(\.id)))
     }
 
-    private func choice(_ title: String, _ mode: VoiceIsolation.Mode?, _ hint: String) -> some View {
-        let selected = clips.allSatisfy { c in
-            guard let e = c.voiceIsolation, e.on else { return mode == nil }
-            return mode != nil && e.mode == mode
-        }
+    private func choice(_ mode: VoiceIsolation.Mode?, _ hint: String) -> some View {
+        let selected = clips.allSatisfy { $0.matchesAudioSeparation(mode) }
         return Button { if !selected { apply(mode) } } label: {
-            Text(title).font(.system(size: 11.5, weight: .medium))
+            HStack(spacing: 7) {
+                Image(systemName: "checkmark").opacity(selected ? 1 : 0).frame(width: 14)
+                Text(SeparationLabels.choice(mode))
+            }
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 8)
                 .foregroundStyle(selected ? Theme.text : Theme.textDim)
-                .frame(maxWidth: .infinity, minHeight: 26)
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(selected ? 0.15 : 0)))
                 .contentShape(Rectangle())
         }
@@ -2300,28 +2293,31 @@ private struct AudioSeparationSection: View {
     var body: some View {
         let working = keys.compactMap { store.progress[$0] }
         let error = keys.compactMap { store.failures[$0] }.first
-        InspectorSection("Audio Separation", marked: !keys.isEmpty) {
-            HStack(spacing: 2) {
-                choice("Original", nil, "Restore the original recording")
-                choice("Voice", .voice, "Keep only speech")
-                choice("Background", .background, "Keep ambience, music and effects")
+        let chinese = SeparationLabels.chinese
+        InspectorSection(SeparationLabels.title, marked: !keys.isEmpty) {
+            VStack(spacing: 2) {
+                choice(nil, chinese ? "恢复未经分离的音频" : "Restore the original recording")
+                choice(.voice, chinese ? "保留对话，抑制音乐和环境声" : "Keep speech and suppress other sounds")
+                choice(.background, chinese ? "保留环境声、音乐和音效，抑制人声" : "Keep ambience, music and effects")
             }
             .padding(2)
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.045)))
             .disabled(locked)
             if locked {
-                Text("Unlock the audio track to change separation.")
+                Text(chinese ? "请先解锁音轨。" : "Unlock the audio track to change separation.")
             } else if !working.isEmpty {
                 let value = working.reduce(0, +) / Double(working.count)
                 HStack {
                     ProgressView(value: value).controlSize(.small)
                     Text("\(Int(value * 100))%").monospacedDigit()
-                    Button("Cancel") { apply(nil) }.controlSize(.small)
+                    Button(chinese ? "取消" : "Cancel") { apply(nil) }.controlSize(.small)
                 }
-                Text("Separating source audio locally. Original plays until ready.")
+                let modes = Set(clips.compactMap { $0.voiceIsolation?.mode })
+                let target = modes.count == 1 ? SeparationLabels.choice(modes.first) : SeparationLabels.title
+                Text(target + (chinese ? " · 处理中，完成前播放原声。" : " · Processing locally. Original plays until ready."))
             } else if let error {
                 Text(error).foregroundStyle(Theme.accent)
-                Button("Retry") { store.retry(keys, media: model.media) }
+                Button(chinese ? "重试" : "Retry") { store.retry(keys, media: model.media) }
             } else if clips.contains(where: { $0.voiceIsolation?.on == true && $0.voiceIsolation?.mode == nil }) {
                 Text("Classic Voice Isolation is active. Choose a mode to replace it.")
             } else if Set(clips.map { $0.voiceIsolation?.mode }).count > 1 {

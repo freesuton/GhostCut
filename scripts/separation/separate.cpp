@@ -6,11 +6,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <complex>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+
+#ifdef __APPLE__
+#include "accelerate_gru.h"
+#endif
 
 namespace {
 using Path = std::filesystem::path;
@@ -19,7 +24,9 @@ using Stems = std::array<Samples, 2>;
 using Complex = std::complex<float>;
 constexpr int N = 2048, hop = 512, bins = N/2 + 1, rate = 48000;
 constexpr double pi = 3.141592653589793;
-constexpr int chunk = 8 * rate, stride = chunk / 2;
+// Retain a full second of two-sided context at joins without processing
+// every interior second twice. Both stems use the same raised-cosine fade.
+constexpr int chunk = 8 * rate, overlap = rate, stride = chunk - overlap;
 
 class Wave {
     drwav stream{};
@@ -145,8 +152,21 @@ void separate(const Path& model, const Path& input, const Path& voice, const Pat
         throw std::runtime_error("Choose two new output files.");
     Wave source(input);
     int total = source.frames(), channels = source.channels();
+#ifdef __APPLE__
+    // Thousands of small recurrent GEMMs. Splitting each across a thread
+    // pool costs more than the multiplication. Confined to this helper.
+    setenv("VECLIB_MAXIMUM_THREADS", "1", 1);
+#endif
     Ort::Env env(ORT_LOGGING_LEVEL_ERROR,"GhostCut");
+#ifdef __APPLE__
+    std::unique_ptr<Ort::Custom::OrtLiteCustomOp> gru{Ort::Custom::CreateLiteCustomOp("BandItGRU","CPUExecutionProvider",bandit::gru)};
+    Ort::CustomOpDomain domain("com.ghostcut");
+    domain.Add(gru.get());
+#endif
     Ort::SessionOptions options;
+#ifdef __APPLE__
+    options.Add(domain);
+#endif
     options.SetIntraOpNumThreads(4);
     options.SetInterOpNumThreads(1);
     options.DisableCpuMemArena();
@@ -154,7 +174,7 @@ void separate(const Path& model, const Path& input, const Path& voice, const Pat
     Ort::Session session(env,model.c_str(),options);
     Spectral spectral;
     Wave speech(voice,channels), rest(background,channels);
-    Stems pending{Samples(stride*channels),Samples(stride*channels)};
+    Stems pending{Samples(overlap*channels),Samples(overlap*channels)};
     for (int start=0; start<total; start+=stride) {
         int n = std::min(chunk,total-start);
         auto in = source.read(start,n);
@@ -168,14 +188,17 @@ void separate(const Path& model, const Path& input, const Path& voice, const Pat
             if (c==0 || !identical) {
                 Samples mono(std::max(n, rate));
                 for (int i=0; i<n; ++i) mono[i]=in[i*channels+c];
-                stems = spectral.split(session, mono);
+                if (std::all_of(mono.begin(),mono.end(),[](float value){return value==0;}))
+                    stems = {Samples(n), Samples(n)};
+                else
+                    stems = spectral.split(session, mono);
             }
             for (int i=0; i<n; ++i) {
                 int j = i*channels+c;
-                float fade = (start && i<stride) ? float(0.5-0.5*std::cos(pi*i/stride)) : 1.f;
+                float fade = (start && i<overlap) ? float(0.5-0.5*std::cos(pi*i/overlap)) : 1.f;
                 for (int s=0; s<2; ++s) {
                     if (i>=emit) pending[s][j-emit*channels]=stems[s][i];
-                    else if (start && i<stride) out[s][j] = fade*stems[s][i]+(1-fade)*pending[s][j];
+                    else if (start && i<overlap) out[s][j] = fade*stems[s][i]+(1-fade)*pending[s][j];
                     else out[s][j] = stems[s][i];
                 }
             }
