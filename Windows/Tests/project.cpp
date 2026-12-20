@@ -446,8 +446,8 @@ int main(int argc,char** argv) {
     </item>
     <item>
       <title>Version 1.2.0 Windows</title>
-      <description>&lt;p&gt;Faster preview and HDR polish.&lt;/p&gt;</description>
-      <enclosure url="https://example.com/GhostCut-1.2.0-x64-Setup.exe" sparkle:shortVersionString="1.2.0" sparkle:os="windows"/>
+      <changes><![CDATA[Faster preview and HDR polish.]]></changes>
+      <enclosure url="https://example.com/GhostCut-1.2.0-x64-Setup.exe" sparkle:shortVersionString="1.2.0" sparkle:os="windows" sparkle:sha256="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"/>
     </item>
     <item>
       <title>Insecure</title>
@@ -457,7 +457,7 @@ int main(int argc,char** argv) {
 </rss>)";
         const auto parsedXml=Updates::parseFeed(appcastXml);
         CHECK(parsedXml.valid && parsedXml.version=="1.2.0" && parsedXml.url=="https://example.com/GhostCut-1.2.0-x64-Setup.exe");
-        CHECK(parsedXml.notes.contains("Faster preview"));
+        CHECK(parsedXml.notes.contains("Faster preview") && parsedXml.sha256.size()==64);
 
         const QByteArray ghJson=R"({
             "tag_name": "v1.3.0",

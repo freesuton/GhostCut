@@ -99,7 +99,7 @@ Updates::ReleaseInfo Updates::parseAppcast(const QByteArray& xml) {
     QXmlStreamReader reader(xml);
     bool inChannel = false;
     bool inItem = false;
-    QString itemVersion, itemUrl, itemNotes, itemOs;
+    QString itemVersion, itemUrl, itemNotes, itemOs, itemSha256;
     ReleaseInfo best;
 
     auto consider = [&] {
@@ -113,7 +113,7 @@ Updates::ReleaseInfo Updates::parseAppcast(const QByteArray& xml) {
         const QUrl target(itemUrl);
         if (!isSafeUpdateUrl(target)) return;
         if (!best.valid || compareVersions(itemVersion, best.version) > 0) {
-            best = {itemVersion.trimmed(), target.toString(), stripHtml(itemNotes), true};
+            best = {itemVersion.trimmed(), target.toString(), stripHtml(itemNotes), itemSha256.trimmed(), true};
         }
     };
 
@@ -129,10 +129,13 @@ Updates::ReleaseInfo Updates::parseAppcast(const QByteArray& xml) {
                 itemUrl.clear();
                 itemNotes.clear();
                 itemOs.clear();
+                itemSha256.clear();
             } else if (inItem) {
                 if (name == QLatin1String("shortVersionString") || name == QLatin1String("version")) {
                     const auto v = reader.readElementText().trimmed();
                     if (name == QLatin1String("shortVersionString") || itemVersion.isEmpty()) itemVersion = v;
+                } else if (name == QLatin1String("changes")) {
+                    itemNotes = reader.readElementText();
                 } else if (name == QLatin1String("description") && itemNotes.isEmpty()) {
                     itemNotes = reader.readElementText();
                 } else if (name == QLatin1String("link") && itemUrl.isEmpty()) {
@@ -146,6 +149,7 @@ Updates::ReleaseInfo Updates::parseAppcast(const QByteArray& xml) {
                         if (attrName == QLatin1String("shortVersionString")) itemVersion = attr.value().toString().trimmed();
                         else if (attrName == QLatin1String("version") && itemVersion.isEmpty()) itemVersion = attr.value().toString().trimmed();
                         else if (attrName == QLatin1String("os")) itemOs = attr.value().toString().trimmed();
+                        else if (attrName == QLatin1String("sha256")) itemSha256 = attr.value().toString().trimmed();
                     }
                 }
             }
@@ -186,7 +190,7 @@ Updates::ReleaseInfo Updates::parseGitHubRelease(const QByteArray& json) {
         if (!best.valid || compareVersions(version, best.version) > 0) {
             QString cleanVersion = version;
             if (cleanVersion.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) cleanVersion.remove(0, 1);
-            best = {cleanVersion, target.toString(), obj.value(QStringLiteral("body")).toString().trimmed().left(600), true};
+            best = {cleanVersion, target.toString(), obj.value(QStringLiteral("body")).toString().trimmed().left(600), QString(), true};
         }
     };
 

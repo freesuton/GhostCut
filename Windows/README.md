@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.7.10
+# GhostCut Windows Dev 0.8.0
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,11 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 8 · Release candidate engineering (`0.8.0`)
+
+- Added `windows-appcast.xml`, `Windows/Packaging/update_appcast.py`, and `Windows/Packaging/publish.ps1` (counterpart to Mac `scripts/publish.sh`) with `<changes>` and `sparkle:sha256` support in `Updates.cpp`.
+- Fixed Settings → General `Auto-save` switch alignment, documented optional CI Authenticode signing setup, and added `Windows/Tests/phase8_acceptance.ps1` and `Windows/PHASE8_QA.md` for deferred physical Windows 11 hardware sign-off.
 
 ## Phase 7.9 · Updates, About, code-signing and packaging readiness
 

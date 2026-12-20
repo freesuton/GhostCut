@@ -193,7 +193,7 @@ Dialog {
                 ColumnLayout {
                     Layout.fillWidth:true
                     Caption {text:"Auto-save"}
-                    Caption {color:uiTheme.textDim;font.pixelSize:11;text:workspace.autosave?"Saved projects save themselves as you edit.":"Projects change only when you save (Ctrl+S)."}
+                    Caption {Layout.fillWidth:true;wrapMode:Text.Wrap;color:uiTheme.textDim;font.pixelSize:11;text:workspace.autosave?"Saved projects save themselves as you edit.":"Projects change only when you save (Ctrl+S)."}
                 }
                 Switch {
                     id:autosave;checked:workspace.autosave;onClicked:workspace.autosave=checked

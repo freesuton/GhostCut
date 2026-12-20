@@ -19,7 +19,7 @@
 | 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 0.7.7 已对齐 10 位 HLG 预览、Mac 调色与色调映射数学、Rec.709/HLG 色彩标记与 FCPXML 1.10 结构，物理 HDR 屏幕与显卡实机仍待对照 |
 | 5 防抖和音频分离 | Engine/Stabilization、AudioSeparation，UI/InspectorView、TimelineCanvas | 三种模式、分析与取消、剪裁重分析、缓存、仅人声或背景、还原、右键菜单 | 0.5.0 开发版已接入，待 Windows 实机验证 |
 | 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.9 完成 5 端配置备份/BOM/CRLF/路径迁移/冲突防护与 5 路真实 stdio 并发联调，物理客户端真机联调待 Phase 8 实机比对 |
-| 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.7.10 已完成 Phase 7.0–7.9 全量开发与自动化回归验收（20/20 CTest + x64 交叉编译），可进入 Phase 8 Windows 11 实机验收 |
+| 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.8.0 已完成 Phase 7 全量与 Phase 8 非实机发布工程项（20/20 CTest + x64 交叉编译 + 更新源/发布/CI 签名流水线），物理 Windows 11 实机验收已按要求暂缓（见 PHASE8_QA.md） |
 
 ## 自动检查
 

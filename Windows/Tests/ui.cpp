@@ -254,11 +254,13 @@ int main(int argc,char**argv) {
     workspace.setSettingsPage("magic");
     QTest::qWait(120);
     CHECK(find("settingsTab_magic") && find("settingsMagicPage") && find("settingsMagicPage")->isVisible());
+    if (argc==2) CHECK(window->grabWindow().save(QString::fromLocal8Bit(argv[1])+".settings-magic.png"));
     workspace.setSettingsPage("updates");
     QTest::qWait(120);
     CHECK(find("settingsTab_updates") && find("settingsUpdatesPage") && find("settingsUpdatesPage")->isVisible());
     CHECK(find("installedVersionLabel") && find("installedVersionLabel")->property("text").toString().contains(GHOSTCUT_VERSION));
     CHECK(find("autoCheckUpdatesToggle") && find("checkUpdatesButton"));
+    if (argc==2) CHECK(window->grabWindow().save(QString::fromLocal8Bit(argv[1])+".settings-updates.png"));
     workspace.setSettingsPage("general");
     workspace.setTheme("dark");
     QTest::qWait(200);
@@ -270,6 +272,7 @@ int main(int argc,char**argv) {
     QMetaObject::invokeMethod(about,"open");
     QTest::qWait(120);
     CHECK(about->property("visible").toBool() && find("aboutVersionLabel")->property("text").toString().contains(GHOSTCUT_VERSION));
+    if (argc==2) CHECK(window->grabWindow().save(QString::fromLocal8Bit(argv[1])+".about.png"));
     QMetaObject::invokeMethod(about,"close");
     QTest::qWait(120);
     workspace.bind("cutTool","B");

@@ -22,6 +22,7 @@ public:
         QString version;
         QString url;
         QString notes;
+        QString sha256;
         bool valid = false;
     };
 

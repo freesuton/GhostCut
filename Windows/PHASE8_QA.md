@@ -1,6 +1,6 @@
 # GhostCut Windows Phase 8 · Windows 11 Real-Machine Acceptance & RC Sign-Off
 
-Phase 7 (`Dev 0.7.10`) completed all cross-platform engineering, 51/51 Mac shortcut & menu parity, 10-bit HLG preview & color math, FCPXML 1.10, bidirectional Mac ↔ Windows project round-trip, 5 external AI client hardening, auto-update checker, About dialog, and code-signing/packaging readiness (**20/20 automated CTest**).
+Phase 7 (`Dev 0.7.10`) completed all cross-platform engineering, 51/51 Mac shortcut & menu parity, 10-bit HLG preview & color math, FCPXML 1.10, bidirectional Mac ↔ Windows project round-trip, 5 external AI client hardening, auto-update checker, About dialog, and code-signing/packaging readiness (**20/20 automated CTest**). Phase 8 (`0.8.0`) adds automated update-feed generation (`update_appcast.py`), explicit release publishing (`publish.ps1`), CI Authenticode signing secrets + `.sha256` artifact output, and this real-machine acceptance harness.
 
 Phase 8 validates GhostCut on **physical Windows 11 x64 hardware** before cutting a public Release Candidate (`0.8.0-rc1` / `1.0.0`).
 
@@ -19,7 +19,7 @@ Run on a physical Windows 11 x64 machine (PowerShell 7):
 
 # On a clean disposable Windows 11 test machine, include installer/upgrade/uninstall tests:
 ./Windows/Tests/phase8_acceptance.ps1 -AppDir "$env:LOCALAPPDATA\Programs\GhostCut Dev" `
-    -RunInstallerTest -Installer ".\build\windows-msvc\GhostCut-Dev-0.7.10-x64-Setup.exe"
+    -RunInstallerTest -Installer ".\build\windows-msvc\GhostCut-Dev-0.8.0-x64-Setup.exe"
 ```
 
 Attach the generated `phase8-output/phase8-report.md`, `phase8-output/phase8-report.json`, and `phase8-output/screenshots/*.png` to the release sign-off record.
@@ -54,7 +54,8 @@ Attach the generated `phase8-output/phase8-report.md`, `phase8-output/phase8-rep
 - [ ] Export `.fcpxml` from Windows 11 (normal + speed ramp + linked V+A + transitions + title) and import into **Final Cut Pro** and **DaVinci Resolve** with zero structural errors or double audio.
 
 ### Gate E · Signed Installer, File Associations, Upgrade & Uninstall
-- [ ] Build signed installer with Authenticode cert (`GHOSTCUT_SIGN_PFX` / `GHOSTCUT_SIGN_THUMBPRINT` / `GHOSTCUT_SIGN_CMD`) via `./Windows/Packaging/build.ps1 -Package`.
+- [ ] Build signed installer with Authenticode cert (`GHOSTCUT_SIGN_PFX` / `GHOSTCUT_SIGN_THUMBPRINT` / `GHOSTCUT_SIGN_CMD`) via `./Windows/Packaging/build.ps1 -Package` (outputs `GhostCut-Dev-<version>-x64-Setup.exe` and `.sha256`).
+- [ ] Optional GitHub Actions signing: add secrets `WINDOWS_SIGN_PFX_BASE64`, `WINDOWS_SIGN_PASSWORD`, `WINDOWS_TIMESTAMP_URL` and decode the PFX to `$env:RUNNER_TEMP\ghostcut-codesign.pfx` in `.github/workflows/windows-dev.yml` (with an `if: always()` cleanup step) before invoking `build.ps1 -Package`.
 - [ ] Verify SmartScreen / Authenticode signature on `GhostCutDev.exe`, `ghostcut-mcp.exe`, `gc-separate.exe`, and `GhostCut-Dev-<version>-x64-Setup.exe`.
 - [ ] Run `./Windows/Tests/installer.ps1 -Installer <Setup.exe>` on a clean Windows 11 machine (Unicode path, occupied-folder guard, file-in-use guard, upgrade preserving custom path & user data, clean uninstall).
 - [ ] Double-click `.ghostcut`, `.room`, and `.cutplay` via Explorer **Open With → GhostCut Dev** while GhostCut is closed and while already running (focuses existing tab strip).
