@@ -8,10 +8,12 @@
 #include <qt_windows.h>
 #include <shellapi.h>
 #endif
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QRegularExpression>
@@ -27,17 +29,32 @@ QString magic::configPath(QString key,QString home,QString roaming,QString folde
 
 namespace {
 const QString conflict="Existing client settings conflict with GhostCut Dev. Use manual setup or check the file.";
+QByteArray stripBom(QByteArray data) {
+    if (data.startsWith("\xEF\xBB\xBF")) data.remove(0,3);
+    return data;
+}
+QString endpointOf(const QString& config) {
+    return QRegularExpression("ghostcut-dev-[0-9a-f]{32}").match(config).captured();
+}
 QByteArray jsonPatch(QByteArray data,QString config,bool install) {
-    auto doc=QJsonDocument::fromJson(data.isEmpty()?"{}":data);
+    const auto clean=stripBom(data);
+    auto doc=QJsonDocument::fromJson(clean.isEmpty()?"{}":clean);
     auto root=doc.object();
     if (!doc.isObject() || (root.contains("mcpServers") && !root.value("mcpServers").isObject())) throw conflict;
     auto servers=root.value("mcpServers").toObject();
     const auto row=QJsonDocument::fromJson(config.toUtf8()).object().value("mcpServers").toObject().value("ghostcut-dev");
     if (!row.isObject()) throw conflict;
     if (servers.contains("ghostcut-dev")) {
-        if (servers.value("ghostcut-dev")!=row) throw conflict;
-        if (install) return data;
-        servers.remove("ghostcut-dev");
+        const auto existing=servers.value("ghostcut-dev");
+        const auto sameToken=existing.isObject() && !row.toObject().value("args").toArray().isEmpty() &&
+            existing.toObject().value("args")==row.toObject().value("args");
+        if (existing!=row && !sameToken) throw conflict;
+        if (install) {
+            if (existing==row && data==clean) return data;
+            servers["ghostcut-dev"]=row;
+        } else {
+            servers.remove("ghostcut-dev");
+        }
     } else {
         if (!install) return data;
         servers["ghostcut-dev"]=row;
@@ -46,15 +63,17 @@ QByteArray jsonPatch(QByteArray data,QString config,bool install) {
     return QJsonDocument(root).toJson();
 }
 
-// Do not reserialize TOML or YAML. Only remove a complete block we generated.
+// Do not reserialize TOML or YAML. Only replace or remove a complete block owned by our unique endpoint token.
 QByteArray textPatch(QByteArray data,QString key,QString config,bool install) {
+    const auto clean=stripBom(data);
     QStringDecoder decode(QStringDecoder::Utf8);
-    QString text=decode(data);
+    QString text=decode(clean);
     if (decode.hasError() || text.contains(QChar::Null)) throw conflict;
     bool yaml=key=="deepseek";
     QString nl=text.contains("\r\n")?"\r\n":"\n";
     text.replace("\r\n","\n");
     QString block=config.trimmed();
+    const auto token=endpointOf(block);
     int pos=text.indexOf(block);
     if (pos>=0 && (!pos || text[pos-1]=='\n')) {
         int end=pos+block.size();
@@ -65,25 +84,71 @@ QByteArray textPatch(QByteArray data,QString key,QString config,bool install) {
             if (!line.startsWith(yaml?"- ":"[")) throw conflict;
             break;
         }
-        if (install) return data;
+        if (install && data==clean) return data;
+        if (install) return text.replace("\n",nl).toUtf8();
         text.remove(pos,block.size()+(end<text.size()?1:0));
         if (yaml && text.trimmed().isEmpty()) text="[]\n";
-    } else {
-        if (text.contains("ghostcut-dev",Qt::CaseInsensitive)) throw conflict;
-        if (!install) return data;
-        if (yaml) {
-            bool first=true;
-            for (auto line:text.split('\n')) {
-                if (line.startsWith('#') || line.trimmed().isEmpty()) continue;
-                if (line=="[]" && text.trimmed()=="[]") {text.clear();break;}
-                if (!line.startsWith("- ") && (first || !line.startsWith(" "))) throw conflict;
-                first=false;
-            }
-        } else if (text.contains("\"\"\"") || text.contains("'''") ||
-                   text.contains(QRegularExpression(R"((?m)^\s*mcp_servers\s*=)"))) throw conflict;
-        if (!text.isEmpty() && !text.endsWith('\n')) text+='\n';
-        text+=block+"\n";
+        return text.replace("\n",nl).toUtf8();
     }
+    // Recover cleanly when GhostCut Dev moved directories or upgraded its own managed block with the same endpoint token.
+    if (!token.isEmpty() && text.contains(token)) {
+        auto lines=text.split('\n');
+        const bool hadTrailingNewline=!lines.isEmpty() && lines.last().isEmpty();
+        if (hadTrailingNewline) lines.removeLast();
+        int start=-1,end=-1;
+        if (yaml) {
+            for (int i=0;i<lines.size();++i) {
+                if (!lines[i].startsWith("- ")) continue;
+                int j=i+1;
+                while (j<lines.size() && !lines[j].startsWith("- ")) ++j;
+                const auto chunk=lines.mid(i,j-i).join('\n');
+                if (chunk.contains(token) && chunk.contains("id: mcp-server-ghostcut-dev") &&
+                    chunk.contains("serverName: ghostcut-dev")) {start=i;end=j;break;}
+            }
+        } else {
+            static const QSet<QString> managedKeys{"command","args","startup_timeout_sec","tool_timeout_sec"};
+            for (int i=0;i<lines.size();++i) {
+                if (lines[i].trimmed()!="[mcp_servers.ghostcut-dev]") continue;
+                int j=i+1;
+                while (j<lines.size() && !lines[j].trimmed().startsWith('[')) ++j;
+                bool owned=false,safe=true;
+                for (int k=i+1;k<j;++k) {
+                    const auto trimmed=lines[k].trimmed();
+                    if (trimmed.isEmpty() || trimmed.startsWith('#')) continue;
+                    const auto lhs=trimmed.section('=',0,0).trimmed();
+                    if (!managedKeys.contains(lhs)) {safe=false;break;}
+                    if (trimmed.contains(token)) owned=true;
+                }
+                if (safe && owned) {start=i;end=j;break;}
+            }
+        }
+        if (start>=0) {
+            int trimEnd=end;
+            while (trimEnd>start && lines[trimEnd-1].trimmed().isEmpty()) --trimEnd;
+            auto replacement=install?block.split('\n'):QStringList{};
+            lines.erase(lines.begin()+start,lines.begin()+trimEnd);
+            for (int k=0;k<replacement.size();++k) lines.insert(start+k,replacement[k]);
+            QString rebuilt=lines.join('\n');
+            if (!rebuilt.isEmpty() && (hadTrailingNewline || install)) rebuilt+='\n';
+            if (yaml && rebuilt.trimmed().isEmpty()) rebuilt="[]\n";
+            if (!install && rebuilt.contains("ghostcut-dev",Qt::CaseInsensitive)) throw conflict;
+            return rebuilt.replace("\n",nl).toUtf8();
+        }
+    }
+    if (text.contains("ghostcut-dev",Qt::CaseInsensitive)) throw conflict;
+    if (!install) return data;
+    if (yaml) {
+        bool first=true;
+        for (auto line:text.split('\n')) {
+            if (line.startsWith('#') || line.trimmed().isEmpty()) continue;
+            if (line=="[]" && text.trimmed()=="[]") {text.clear();break;}
+            if (!line.startsWith("- ") && (first || !line.startsWith(" "))) throw conflict;
+            first=false;
+        }
+    } else if (text.contains("\"\"\"") || text.contains("'''") ||
+               text.contains(QRegularExpression(R"((?m)^\s*mcp_servers\s*=)"))) throw conflict;
+    if (!text.isEmpty() && !text.endsWith('\n')) text+='\n';
+    text+=block+"\n";
     return text.replace("\n",nl).toUtf8();
 }
 }

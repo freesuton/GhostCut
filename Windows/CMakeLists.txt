@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(GhostCutWindows VERSION 0.7.8 LANGUAGES CXX)
+project(GhostCutWindows VERSION 0.7.9 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)

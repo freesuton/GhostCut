@@ -2,6 +2,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QThread>
 #include <cstdio>
 #ifdef Q_OS_WIN
 #include <fcntl.h>
@@ -17,8 +18,14 @@ int main(int argc,char** argv) {
     _setmode(_fileno(stdout),_O_BINARY);
 #endif
     QLocalSocket socket;
-    socket.connectToServer(app.arguments()[1]);
-    if (!socket.waitForConnected(3000)) {
+    bool connected=false;
+    for (int attempt=0;attempt<6 && !connected;++attempt) {
+        if (attempt) QThread::msleep(150);
+        socket.connectToServer(app.arguments()[1]);
+        connected=socket.waitForConnected(500);
+        if (!connected) socket.abort();
+    }
+    if (!connected) {
         fprintf(stderr,"Open GhostCut Dev and enable this connection in Magic.\n");
         return 1;
     }
@@ -31,9 +38,10 @@ int main(int argc,char** argv) {
             line.append(char(ch));
             continue;
         }
+        if (line.endsWith('\r')) line.chop(1);
         if (line.trimmed().isEmpty()) {line.clear();continue;}
         line+='\n';
-        if (socket.write(line)!=line.size()) return 1;
+        if (socket.state()!=QLocalSocket::ConnectedState || socket.write(line)!=line.size()) return 1;
         while (socket.bytesToWrite()) if (!socket.waitForBytesWritten()) return 1;
         line.clear();
         // Each local request gets a response line. Empty lines acknowledge notifications.

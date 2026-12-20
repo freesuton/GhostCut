@@ -18,7 +18,7 @@
 | 3.1 时间轴与序列 | UI/TimelinePanel、TimelineCanvas、InspectorView、ExportSheet，Model/EditorModel、Project，App/Shortcuts | 缩放滚动、轨道名、剪贴板、波纹裁剪、入出点、范围导出、帧率 | 已接入基础剪辑子集，待 Windows 实机对照 |
 | 4 画布与完整剪辑 | UI/PreviewView、InspectorView、ExportSheet，Engine/TimelineCompositor、ClipEffects、CaptionRenderer，Model/ZoomMove、ColorGrade、SpeedRamp | 画布选择框与变换、文字输入、字幕、变速、关键帧、转场、调色、音频处理、多帧率、HDR、输出设置 | 0.7.7 已对齐 10 位 HLG 预览、Mac 调色与色调映射数学、Rec.709/HLG 色彩标记与 FCPXML 1.10 结构，物理 HDR 屏幕与显卡实机仍待对照 |
 | 5 防抖和音频分离 | Engine/Stabilization、AudioSeparation，UI/InspectorView、TimelineCanvas | 三种模式、分析与取消、剪裁重分析、缓存、仅人声或背景、还原、右键菜单 | 0.5.0 开发版已接入，待 Windows 实机验证 |
-| 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.6 提供 50 个 Mac 同名工具及 15 个编辑器工具，新增 Settings > Magic 与快捷全部还原，效果和客户端行为待实机比对 |
+| 6 AI 与自动化 | MCP/、Magic/、UI/MagicPopover | 连接流程、工具参数和返回值、多个客户端、光标、错误处理与撤销 | 0.7.9 完成 5 端配置备份/BOM/CRLF/路径迁移/冲突防护与 5 路真实 stdio 并发联调，物理客户端真机联调待 Phase 8 实机比对 |
 | 7 发布验收 | App/、Model/、UI/、Engine/、MCP/、Magic/ 全量复查 | 逐项核对菜单、快捷键、所有检查器、设置、弹窗、项目互通、输出与性能；验证安装升级和卸载 | 0.7.0 已开始自动验收，Windows 实机及安装流程待验证 |
 
 ## 自动检查
@@ -172,3 +172,13 @@
 - **消除 Windows → Mac Swift 解码隐患**：修复 [Typeset.cpp](App/Typeset.cpp) 中点号嵌套路径写入非 `shadow`/`outline` 字段（如 `shifts.master.saturation`）时混入多余键导致 Mac Swift `JSONDecoder` 报错的问题；[Project.cpp](App/Project.cpp) 保存时对 `mask`、`greenScreen`、`dropShadow`、`levels`、`eq` 与 `hueSaturation.shifts` 自动补齐 Swift 必填字段，并在 `grade.look` 为空时移除该键以对应 Mac 的 `nil`。
 - **跨平台目录、隐藏媒体与外部 LUT 迁移**：双端（Windows [Project.cpp](App/Project.cpp) 与 Mac `GhostCut/Model/Project.swift`）在解析 `relativePath` 时统一兼容 `\` 与 `/` 分隔符；当引用目录随工程跨平台移动时，自动重映射 `hiddenMedia` 路径前缀以防已隐藏素材重现；外部 `.cube` LUT 保存时自动写入 `lookRelativePath`，跨设备移动工程目录时自动重连。
 - **完整双向往返测试**：扩展 [mac_roundtrip.py](Tests/mac_roundtrip.py) 与 [project.cpp](Tests/project.cpp) 覆盖 **Mac → Windows 编辑 → Mac Swift 解码 → Windows 重开** 全闭环（含音轨避让 `duckUnder`、Magic 历史 `magicHistory`、`reversedFrom`、Windows 新建富工程含 HDR/标题/纯色/遮罩/阴影/点号 `Hue/Saturation`/清空 `look`/均衡器，以及跨系统目录移动 + 反斜杠 `relativePath` + `hiddenMedia` + `.cube` LUT 重连）。
+
+## Phase 7.8 · Dev 0.7.9
+
+- **5 个外部 AI 客户端配置与桥接加固**：
+  - [AgentHub.cpp](App/AgentHub.cpp) 为 Codex (`~/.codex/config.toml`) 补齐 `startup_timeout_sec = 30` 与 `tool_timeout_sec = 300`（对齐 Mac `AgentConnect.swift`，防止长导出/分析/防抖/音频分离超时）；拦截同客户端第二会话污染进行中的私有 `magic_draft`。
+  - [MagicConfig.cpp](App/MagicConfig.cpp) 支持剥离 Windows 常见的 UTF-8 BOM 并保留原有 `\r\n` 换行符；在保持外部冲突条目严格只读的前提下，支持按唯一 `ghostcut-dev-<token>` 平滑修复应用目录迁移或旧版块升级；拒绝含非法 JSON / NUL 字节的损坏配置。
+  - [McpBridge.cpp](App/McpBridge.cpp) 兼容 Windows CRLF 结尾的 stdio JSON-RPC 帧，并增加本地命名管道短时重试以应对并发启动竞争。
+  - [SettingsPanel.qml](UI/SettingsPanel.qml) 的 **Magic** 分页补齐 5 个外部客户端（Claude、ChatGPT、Gemini、Antigravity、DeepSeek，无 Windows `Local`、无 Gemini CLI）引导说明、Gemini 的 `Show File` 按钮及活跃会话栏。
+- **全量 5 端深度集成测试**：扩展 [magic.cpp](Tests/magic.cpp) 与 [agents.cpp](Tests/agents.cpp)，在隔离临时目录（含中文与单引号路径 `演示's 工程`）内覆盖全部 5 端 `.before-ghostcut-dev` 备份保留、UTF-8 BOM + CRLF 保留、路径迁移/旧块升级恢复、JSON/TOML/YAML 外部冲突与损坏文件拦截、5 路真实 `ghostcut-mcp` 并发握手与独立光标归属、CRLF 帧解析、单端断开隔离与草稿会话隔离。
+- **待实机验证**：Phase 8 Windows 11 真机上与真实安装的 Claude Desktop / Claude Code / ChatGPT (Codex) / Gemini / Antigravity / DeepSeek Harness 账号联调。

@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.7.8
+# GhostCut Windows Dev 0.7.9
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
@@ -29,6 +29,12 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
 One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+## Phase 7.8 · Five AI client hardening & multi-agent integration
+
+- Aligned Codex MCP config (`~/.codex/config.toml`) with Mac by writing `startup_timeout_sec = 30` and `tool_timeout_sec = 300` so long export, analysis, stabilization and separation tool calls do not time out.
+- Hardened `MagicConfig.cpp` and `McpBridge.cpp` for real Windows configs and stdio streams: UTF-8 BOM stripping, `\r\n` preservation, safe same-token recovery when GhostCut Dev moves or upgrades its managed block (while still rejecting foreign conflicts, invalid JSON and NUL bytes), CRLF JSON-RPC framing, and transient named-pipe connect retries.
+- Blocked a second concurrent session on the same client profile from hijacking an active private `magic_draft`, enhanced **Settings → Magic** with per-app guidance, Gemini **Show File**, and live active session indicators (strictly the 5 external clients; no `Local` tab or Gemini CLI), and expanded `magic` and `agents` tests to exercise all 5 clients concurrently over real `ghostcut-mcp` bridges.
 
 ## Phase 7.7 · Bidirectional Mac–Windows project interoperability
 

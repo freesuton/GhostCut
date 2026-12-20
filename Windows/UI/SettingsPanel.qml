@@ -240,9 +240,17 @@ Dialog {
                 ScrollBar.vertical:ScrollBar {}
                 delegate:Rectangle {
                     id:agentRow;required property var modelData
-                    width:ListView.view.width-10;height:66;radius:8;color:uiTheme.field;border.color:uiTheme.outline
+                    readonly property string note:agentRow.modelData.count>0?("Connected ("+agentRow.modelData.count+" active)"):
+                        agentRow.modelData.enabled?(agentRow.modelData.key==="gemini"?"Import GhostCut-Dev.json in Gemini · "+workspace.magic.path(agentRow.modelData.key):
+                            "Configured · "+workspace.magic.path(agentRow.modelData.key)):
+                        ({claude:"Adds GhostCut Dev to Claude Desktop and uses Claude Code for Magic drafts.",
+                          codex:"Adds GhostCut Dev to Codex (~/.codex/config.toml) for ChatGPT and Magic drafts.",
+                          gemini:"Creates GhostCut-Dev.json to import in Gemini Local MCP.",
+                          antigravity:"Adds GhostCut Dev to Antigravity (~/.gemini/config/mcp_config.json).",
+                          deepseek:"Adds GhostCut Dev to DeepSeek Harness desktop profile."})[agentRow.modelData.key]||"Not connected"
+                    width:ListView.view.width-10;height:72;radius:8;color:uiTheme.field;border.color:uiTheme.outline
                     RowLayout {
-                        anchors.fill:parent;anchors.margins:12;spacing:10
+                        anchors.fill:parent;anchors.margins:12;spacing:8
                         Rectangle {
                             width:10;height:10;radius:5
                             color:agentRow.modelData.count>0?agentRow.modelData.color:agentRow.modelData.enabled?uiTheme.accent:uiTheme.textFaint
@@ -252,10 +260,12 @@ Dialog {
                             Caption {text:agentRow.modelData.name;font.weight:Font.DemiBold}
                             Caption {
                                 Layout.fillWidth:true;elide:Text.ElideMiddle;font.pixelSize:11;color:uiTheme.textDim
-                                text:agentRow.modelData.count>0?("Connected ("+agentRow.modelData.count+")"):
-                                     agentRow.modelData.enabled?"Waiting for connection · "+workspace.magic.path(agentRow.modelData.key):
-                                     "Not connected"
+                                text:agentRow.note
                             }
+                        }
+                        Tool {
+                            visible:agentRow.modelData.enabled && agentRow.modelData.key==="gemini";flatStyle:true;text:"Show File"
+                            onClicked:settings.magicMessage=workspace.magic.showFile("gemini")||"Opened GhostCut-Dev.json folder."
                         }
                         Tool {
                             visible:agentRow.modelData.enabled;flatStyle:true;text:"Copy"
@@ -272,6 +282,20 @@ Dialog {
                             onClicked:settings.magicMessage=workspace.magic.setup(agentRow.modelData.key,!agentRow.modelData.enabled)||
                                 (agentRow.modelData.enabled?"Disconnected "+agentRow.modelData.name+".":"Connected "+agentRow.modelData.name+".")
                         }
+                    }
+                }
+            }
+            RowLayout {
+                visible:workspace.agents.clients.some(c=>c.count>0)
+                Layout.fillWidth:true;spacing:8
+                Caption {text:"Active sessions:";font.pixelSize:11;color:uiTheme.textDim}
+                Repeater {
+                    model:workspace.agents.clients.filter(c=>c.count>0)
+                    Row {
+                        required property var modelData
+                        spacing:4
+                        Rectangle {width:7;height:7;radius:4;anchors.verticalCenter:parent.verticalCenter;color:modelData.color}
+                        Caption {text:modelData.name+" ("+modelData.count+")";font.pixelSize:11}
                     }
                 }
             }

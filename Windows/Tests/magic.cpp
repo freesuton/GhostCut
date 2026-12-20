@@ -42,7 +42,7 @@ int main(int argc,char** argv) {
     if (argc>2) return runner(app.arguments());
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
-    auto home=tmp.filePath("演示 工程");
+    auto home=tmp.filePath("演示's 工程");
     auto bridge=app.arguments().at(1),log=tmp.filePath("launch.log");
     qputenv("GC_TEST_OPEN_LOG",log.toUtf8());
     qputenv("GC_TEST_BRIDGE",bridge.toUtf8());
@@ -66,22 +66,61 @@ int main(int argc,char** argv) {
         CHECK(QDir().mkpath(QFileInfo(path).absolutePath()));
         QFile file(path);
         CHECK(file.open(QIODevice::WriteOnly));
-        file.write(key=="codex"?"# keep\n[mcp_servers.other]\ncommand='other'\n":key=="deepseek"?
-                   "# keep\n- insert: []\n":"{\"keep\":true,\"mcpServers\":{\"other\":{\"command\":\"other\"}}}");
+        const QByteArray initial=key=="codex"
+            ?QByteArray("\xEF\xBB\xBF# keep\r\n[mcp_servers.other]\r\ncommand='other'\r\n")
+            :key=="deepseek"
+            ?QByteArray("\xEF\xBB\xBF# keep\r\n- insert: []\r\n")
+            :QByteArray("\xEF\xBB\xBF{\"keep\":true,\"mcpServers\":{\"other\":{\"command\":\"other\"}}}");
+        file.write(initial);
         file.close();
         CHECK(m->setup(key,true).isEmpty());
+        const auto backup=path+".before-ghostcut-dev";
+        CHECK(readFile(backup)==initial);
         auto data=readFile(path);
         CHECK(data.contains("keep") && data.contains("ghostcut-dev"));
+        if (key=="codex") CHECK(data.contains("startup_timeout_sec = 30") && data.contains("tool_timeout_sec = 300") && data.contains("\r\n"));
+        if (key=="deepseek") CHECK(data.contains("\r\n"));
         CHECK(m->setup(key,true).isEmpty() && readFile(path)==data);
+        CHECK(readFile(backup)==initial);
+        // Simulate GhostCut Dev moving directories or upgrading an older managed block with the same endpoint token.
+        const auto token=endpoint(w.agents(),key);
+        CHECK(!token.isEmpty());
+        QFile moved(path);
+        CHECK(moved.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        if (key=="codex") moved.write("# keep\r\n[mcp_servers.ghostcut-dev]\r\ncommand = \"C:\\\\Old\\\\ghostcut-mcp.exe\"\r\nargs = [\""+token.toUtf8()+"\"]\r\n");
+        else if (key=="deepseek") moved.write("# keep\r\n- insert:\r\n    - id: mcp-server-ghostcut-dev\r\n      name: '@deepseek-ai/dsh-mcp-manager/server'\r\n      config:\r\n        serverName: ghostcut-dev\r\n        transport: stdio\r\n        command: 'C:\\Old\\ghostcut-mcp.exe'\r\n        args:\r\n          - '"+token.toUtf8()+"'\r\n");
+        else moved.write("{\"keep\":true,\"mcpServers\":{\"ghostcut-dev\":{\"command\":\"C:\\\\Old\\\\ghostcut-mcp.exe\",\"args\":[\""+token.toUtf8()+"\"]}}}");
+        moved.close();
+        CHECK(m->setup(key,true).isEmpty());
+        CHECK(!readFile(path).contains("Old") && readFile(path).contains(token.toUtf8()));
+        if (key=="codex") CHECK(readFile(path).contains("tool_timeout_sec = 300") && readFile(path).contains("\r\n"));
         CHECK(m->setup(key,false).isEmpty());
         CHECK(readFile(path).contains("keep") && !readFile(path).contains("ghostcut-dev"));
         CHECK(m->chooseApp(key,binary).isEmpty());
     }
     auto conflict=tmp.filePath("conflict.json");
     QFile f(conflict);
-    CHECK(f.open(QIODevice::WriteOnly));f.write("{\"mcpServers\":{\"ghostcut-dev\":{\"command\":\"mine\"}}}");f.close();
-    CHECK(!magic::mergeConfig(conflict,"claude","{\"mcpServers\":{\"ghostcut-dev\":{\"command\":\"other\"}}}",true).isEmpty());
+    CHECK(f.open(QIODevice::WriteOnly));f.write("{\"mcpServers\":{\"ghostcut-dev\":{\"command\":\"mine\",\"args\":[\"foreign\"]}}}");f.close();
+    CHECK(!magic::mergeConfig(conflict,"claude","{\"mcpServers\":{\"ghostcut-dev\":{\"command\":\"other\",\"args\":[\"ghostcut-dev-0123456789abcdef0123456789abcdef\"]}}}",true).isEmpty());
     CHECK(readFile(conflict).contains("mine"));
+    auto conflictToml=tmp.filePath("conflict.toml");
+    QFile ft(conflictToml);
+    CHECK(ft.open(QIODevice::WriteOnly));ft.write("[mcp_servers.ghostcut-dev]\ncommand = \"mine\"\nargs = [\"foreign\"]\n");ft.close();
+    CHECK(!magic::mergeConfig(conflictToml,"codex","[mcp_servers.ghostcut-dev]\ncommand = \"other\"\nargs = [\"ghostcut-dev-0123456789abcdef0123456789abcdef\"]\n",true).isEmpty());
+    CHECK(readFile(conflictToml).contains("mine"));
+    auto conflictYaml=tmp.filePath("conflict.yml");
+    QFile fy(conflictYaml);
+    CHECK(fy.open(QIODevice::WriteOnly));fy.write("- insert:\n    - id: mcp-server-ghostcut-dev\n      config:\n        serverName: ghostcut-dev\n        command: 'mine'\n");fy.close();
+    CHECK(!magic::mergeConfig(conflictYaml,"deepseek","- insert:\n    - id: mcp-server-ghostcut-dev\n      name: '@deepseek-ai/dsh-mcp-manager/server'\n      config:\n        serverName: ghostcut-dev\n        transport: stdio\n        command: 'other'\n        args:\n          - 'ghostcut-dev-0123456789abcdef0123456789abcdef'\n",true).isEmpty());
+    CHECK(readFile(conflictYaml).contains("mine"));
+    auto corruptJson=tmp.filePath("corrupt.json");
+    QFile fc(corruptJson);
+    CHECK(fc.open(QIODevice::WriteOnly));fc.write("{not valid json");fc.close();
+    CHECK(!magic::mergeConfig(corruptJson,"antigravity","{\"mcpServers\":{\"ghostcut-dev\":{\"command\":\"other\",\"args\":[\"ghostcut-dev-0123456789abcdef0123456789abcdef\"]}}}",true).isEmpty());
+    auto nulToml=tmp.filePath("nul.toml");
+    QFile fn(nulToml);
+    CHECK(fn.open(QIODevice::WriteOnly));fn.write(QByteArray("abc\0def",7));fn.close();
+    CHECK(!magic::mergeConfig(nulToml,"codex","[mcp_servers.ghostcut-dev]\ncommand = \"other\"\nargs = [\"ghostcut-dev-0123456789abcdef0123456789abcdef\"]\n",true).isEmpty());
     for (QString key:{"claude","codex"}) {
         CHECK(m->setup(key,true).isEmpty());
         CHECK(m->start(key,"制作字幕","Default","Default").isEmpty());
@@ -131,6 +170,12 @@ int main(int argc,char** argv) {
         m->copyRequest();
         CHECK(QGuiApplication::clipboard()->text()==sent);
         CHECK(desktop.call("get_project").toObject()["magic_draft"]==true);
+        if (key=="antigravity") {
+            // A second concurrent session on the same profile must not hijack or contaminate the active draft.
+            Client intruder;
+            CHECK(intruder.start(bridge,endpoint(w.agents(),key)));
+            CHECK(intruder.rpc("initialize",{{"protocolVersion","2025-03-26"}})["error"].toObject()["code"]==-32002);
+        }
         CHECK(desktop.call("magic_draft",{{"action","review"}},true).isString());
         CHECK(desktop.rpc("tools/call",{{"name","workspace_action"},{"arguments",Obj{{"action","new"}}}}).contains("error"));
         CHECK(desktop.call("add_title",{{"text",key},{"duration",.5}}).isObject());

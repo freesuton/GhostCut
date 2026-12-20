@@ -17,6 +17,7 @@ int main(int argc,char** argv) {
             CHECK(hub->config(key).contains("ghostcut-mcp"));
         }
         CHECK(hub->config("codex").contains("[mcp_servers.ghostcut-dev]"));
+        CHECK(hub->config("codex").contains("startup_timeout_sec = 30") && hub->config("codex").contains("tool_timeout_sec = 300"));
         CHECK(hub->config("deepseek").contains("@deepseek-ai/dsh-mcp-manager/server"));
         auto file=QUrl::fromLocalFile(tmp.filePath("新文件.json"));
         CHECK(hub->saveConfig("gemini",file).isEmpty());
@@ -302,6 +303,37 @@ int main(int argc,char** argv) {
     CHECK(QTest::qWaitFor([&]{return a.process.state()==QProcess::NotRunning;},3000));
     CHECK(hub->enable("claude").isEmpty() && endpoint(hub,"claude")!=saved);
     CHECK(b.call("get_project").isObject());
+    // Phase 7.8: Verify all 5 AI clients connected concurrently over real ghostcut-mcp bridges with CRLF framing and 5 distinct cursors.
+    {
+        w.newTab();
+        Client cClaude,cCodex,cAntigravity,cDeepseek;
+        CHECK(cClaude.start(path,endpoint(hub,"claude")) && cClaude.initialize());
+        CHECK(cCodex.start(path,endpoint(hub,"codex")) && cCodex.initialize());
+        CHECK(cAntigravity.start(path,endpoint(hub,"antigravity")) && cAntigravity.initialize());
+        CHECK(cDeepseek.start(path,endpoint(hub,"deepseek")) && cDeepseek.initialize());
+        // Verify Windows CRLF-terminated JSON-RPC line works cleanly over ghostcut-mcp stdio.
+        cCodex.process.write("{\"jsonrpc\":\"2.0\",\"id\":7777,\"method\":\"ping\"}\r\n");
+        CHECK(QTest::qWaitFor([&]{return cCodex.process.canReadLine();},5000));
+        auto crlfReply=QJsonDocument::fromJson(cCodex.process.readLine()).object();
+        CHECK(crlfReply["id"].toInt()==7777 && crlfReply.contains("result"));
+        for (auto item:hub->clients()) CHECK(item.toMap()["count"].toInt()==1);
+        for (auto* c:{&cClaude,&cCodex,&b,&cAntigravity,&cDeepseek}) CHECK(c->call("get_project").isObject());
+        CHECK(cClaude.call("set_marker",{{"time",0.5},{"name","M1"}}).isObject());
+        CHECK(cCodex.call("get_project").isObject() && cCodex.call("set_marker",{{"time",1.0},{"name","M2"}}).isObject());
+        CHECK(b.call("get_project").isObject() && b.call("set_marker",{{"time",1.5},{"name","M3"}}).isObject());
+        CHECK(cAntigravity.call("get_project").isObject() && cAntigravity.call("set_marker",{{"time",2.0},{"name","M4"}}).isObject());
+        CHECK(cDeepseek.call("get_project").isObject() && cDeepseek.call("set_marker",{{"time",2.5},{"name","M5"}}).isObject());
+        CHECK(hub->cursors().size()==5);
+        QSet<QString> fiveNames;
+        for (auto cursor:hub->cursors()) fiveNames.insert(cursor.toMap()["name"].toString());
+        CHECK(fiveNames==(QSet<QString>{"Claude","ChatGPT","Gemini","Antigravity","DeepSeek"}));
+        // Disconnecting one client tears down only that client while the other 4 stay active.
+        CHECK(hub->disable("deepseek").isEmpty());
+        CHECK(QTest::qWaitFor([&]{return cDeepseek.process.state()==QProcess::NotRunning || hub->cursors().size()==4;},3000));
+        CHECK(hub->cursors().size()==4);
+        CHECK(cAntigravity.call("get_project").isObject());
+        CHECK(hub->enable("deepseek").isEmpty());
+    }
     auto speech=qEnvironmentVariable("GC_TEST_SPEECH");
     if (!speech.isEmpty()) {
         auto wav=tmp.filePath("讲话.wav");

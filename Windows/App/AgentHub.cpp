@@ -64,10 +64,11 @@ QString AgentHub::config(QString key) const {
     if (!servers.contains(key)) return {};
     auto endpoint=servers[key]->serverName();
     QString command=QDir::toNativeSeparators(bridge());
+    if (command.contains('\n') || command.contains('\r')) return {};
     if (key=="codex") {
         auto encoded=QJsonDocument(QJsonArray{command}).toJson(QJsonDocument::Compact);
         return "[mcp_servers.ghostcut-dev]\ncommand = "+QString::fromUtf8(encoded.mid(1,encoded.size()-2))
-            +"\nargs = [\""+endpoint+"\"]\n";
+            +"\nargs = [\""+endpoint+"\"]\nstartup_timeout_sec = 30\ntool_timeout_sec = 300\n";
     }
     if (key=="deepseek")
         return "- insert:\n    - id: mcp-server-ghostcut-dev\n      name: '@deepseek-ai/dsh-mcp-manager/server'\n"
@@ -157,6 +158,18 @@ void AgentHub::read(QLocalSocket* socket) {
     while (sessions.contains(socket) && socket->canReadLine()) {
         auto& live=sessions[socket];
         auto* destination=draftRoute && live.key==routedClient?draftRoute.data():this;
+        if (destination!=this && !destination->sessions.contains(socket) && !destination->sessions.isEmpty()) {
+            const auto line=socket->readLine();
+            QJsonParseError parse;
+            const auto msg=QJsonDocument::fromJson(line,&parse).object();
+            if (parse.error==QJsonParseError::NoError && msg.contains("id")) {
+                QJsonObject busy{{"jsonrpc","2.0"},{"id",msg.value("id")},
+                    {"error",QJsonObject{{"code",-32002},{"message","Another session is already editing the active draft."}}}};
+                socket->write(QJsonDocument(busy).toJson(QJsonDocument::Compact));
+            }
+            socket->write("\n");
+            continue;
+        }
         if (!destination->sessions.contains(socket)) {
             auto fresh=live;
             fresh.seen=-1;fresh.undos=fresh.redos=0;fresh.selection.clear();
