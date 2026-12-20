@@ -74,6 +74,67 @@ int main(int argc,char** argv) {
         qInfo()<<mode<<"mean frame change"<<change;
         VERIFY(change<before*.6);
     }
+    // Verify DaVinci-aligned Cropping Ratio ceiling on fast-jitter clip (~6.7% shake -> max zoom ~1.074).
+    {
+        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",0.50},{"autoZoom",true}});finish();
+        const double zoom50=path()["zoom"].toDouble();
+        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",0.96},{"autoZoom",true}});finish();
+        const double zoom96=path()["zoom"].toDouble();
+        e.stabilize("adjust",{{"mode","Similarity"},{"strength",1.0},{"smooth",0.6},{"croppingRatio",1.00},{"autoZoom",true}});finish();
+        const double zoom100=path()["zoom"].toDouble();
+        qInfo()<<"Fast-jitter Cropping Ratio zooms (0.50 / 0.96 / 1.00):"<<zoom50<<zoom96<<zoom100;
+        VERIFY(zoom50>1.06);
+        VERIFY(zoom96<=1.0/0.96+1e-3 && zoom96<zoom50-0.01);
+        VERIFY(std::abs(zoom100-1.0)<1e-3);
+        // Verify rapid back-to-back adjust calls preserve earlier parameters and never drop the latest value.
+        e.stabilize("adjust",{{"smooth",0.65}});
+        e.stabilize("adjust",{{"croppingRatio",0.95}});
+        finish();
+        auto rapid=path()["settings"].toMap();
+        VERIFY(std::abs(rapid["smooth"].toDouble()-0.65)<1e-6);
+        VERIFY(std::abs(rapid["croppingRatio"].toDouble()-0.95)<1e-6);
+        // Restore normal settings for remaining tests.
+        e.stabilize("adjust",{{"mode","Similarity"},{"strength",0.95},{"smooth",0.25},{"croppingRatio",0.50},{"autoZoom",true}});finish();
+    }
+    // Verify realistic multi-frequency handheld sway + bob clip: Cropping Ratio sweep, Smooth sweep, and L1 path optimization.
+    {
+        ffmpeg({"-f","lavfi","-i","testsrc2=size=448x252:rate=30:duration=4,trim=end_frame=1,loop=loop=119:size=1:start=0,setpts=N/30/TB",
+            "-vf","crop=320:180:64+24*sin(0.11*n)+6*sin(1.3*n):36+18*cos(0.19*n)+5*cos(1.1*n)","-c:v","libx264",file("handheld.mp4")});
+        Editor h;h.frameSize(320,180);
+        h.importFiles({url("handheld.mp4")});wait([&]{return !h.importing();});
+        VERIFY(h.add(0,0,1,0));
+        int hid=h.clips().first().toMap()["id"].toInt();
+        h.select(hid,false);
+        auto hfinish=[&]{wait([&]{return h.analysis()["count"].toInt()==0;});VERIFY(h.analysis()["cameraError"].toString().isEmpty());};
+        auto hzoom=[&]{return h.clips().first().toMap()["stabilization"].toMap()["zoom"].toDouble();};
+        h.stabilize("start",{{"mode","Similarity"},{"smooth",0.25},{"croppingRatio",0.50},{"strength",1.0},{"autoZoom",true}});hfinish();
+        const double z50=hzoom();
+        h.stabilize("adjust",{{"croppingRatio",0.25}});hfinish();
+        const double z25=hzoom();
+        h.stabilize("adjust",{{"croppingRatio",0.75}});hfinish();
+        const double z75=hzoom();
+        h.stabilize("adjust",{{"croppingRatio",0.90}});hfinish();
+        const double z90=hzoom();
+        h.stabilize("adjust",{{"croppingRatio",1.00}});hfinish();
+        const double z100=hzoom();
+        qInfo()<<"Handheld Cropping Ratio sweep (0.25/0.50/0.75/0.90/1.00):"<<z25<<z50<<z75<<z90<<z100;
+        VERIFY(z25>z50 && z50>z75 && z75>z90 && z90>z100);
+        VERIFY(z75<=1.0/0.75+1e-3 && z90<=1.0/0.90+1e-3 && std::abs(z100-1.0)<1e-3);
+        h.stabilize("adjust",{{"croppingRatio",0.50},{"smooth",0.00}});hfinish();
+        const double zs0=hzoom();
+        h.stabilize("adjust",{{"smooth",0.25}});hfinish();
+        const double zs25=hzoom();
+        h.stabilize("adjust",{{"smooth",0.75}});hfinish();
+        const double zs75=hzoom();
+        qInfo()<<"Handheld Smooth sweep (0.00/0.25/0.75):"<<zs0<<zs25<<zs75;
+        VERIFY(std::abs(zs0-1.0)<1e-3 && zs25>1.08 && zs75>zs25+0.02);
+        h.stabilize("adjust",{{"smooth",0.40},{"croppingRatio",0.50},{"optimizePath",false}});hfinish();
+        const double zNoL1=hzoom();
+        h.stabilize("adjust",{{"optimizePath",true}});hfinish();
+        const double zL1=hzoom();
+        qInfo()<<"Handheld L1 off vs on zoom:"<<zNoL1<<zL1;
+        VERIFY(std::abs(zL1-zNoL1)>0.002);
+    }
     auto key=e.strengthKey(id,30);
     VERIFY(!key.isEmpty() && !key["has"].toBool());
     QVariantMap point{{"time",key["time"]},{"value",.6}};

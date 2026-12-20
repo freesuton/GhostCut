@@ -170,10 +170,32 @@ int main(int argc,char**argv) {
     drag(mid,mid+QPoint(60,0));
     CHECK(editor.clips()[0].toMap()["start"].toInt()>18);
     CHECK(find("stabilize") && find("stabilize")->isVisible());
+    // Audio Separation was removed from Inspector and kept strictly on right-clicking an audio clip.
+    CHECK(!find("separate_voice"));
     if(editor.analysis()["sound"].toBool()){
-        CHECK(find("separate_voice") && find("separate_voice")->isVisible());
-        CHECK(find("separate_background")->property("text")==editor.analysis()["background"]);
-        CHECK(find("separate_original")->property("checked").toBool());
+        auto* clipMenu=window->findChild<QObject*>("clipContextMenu");
+        auto* sepMenu=window->findChild<QObject*>("separateMenu");
+        CHECK(clipMenu && sepMenu);
+        // Right-clicking a video clip must NOT expose Audio Separation.
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,clip->mapToScene(QPointF(clip->width()/2,20)).toPoint());
+        QTest::qWait(80);
+        CHECK(!clipMenu->property("sepShown").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTest::qWait(80);
+        // Right-clicking the linked audio clip MUST expose Audio Separation.
+        auto audioClip=item(window->contentItem(),"clip1");
+        CHECK(audioClip);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,audioClip->mapToScene(QPointF(audioClip->width()/2,20)).toPoint());
+        QTest::qWait(80);
+        CHECK(clipMenu->property("sepShown").toBool());
+        auto* sepVoice=sepMenu->findChild<QObject*>("separate_voice");
+        auto* sepBg=sepMenu->findChild<QObject*>("separate_background");
+        auto* sepOrig=sepMenu->findChild<QObject*>("separate_original");
+        CHECK(sepVoice && sepBg && sepOrig);
+        CHECK(sepBg->property("text")==editor.analysis()["background"]);
+        CHECK(sepOrig->property("checked").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTest::qWait(80);
     }
     CHECK(editor.clips()[1].toMap()["start"]==editor.clips()[0].toMap()["start"]);
     auto end=clip->mapToScene(QPointF(clip->width()-3,20)).toPoint();

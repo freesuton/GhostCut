@@ -375,6 +375,35 @@ Rectangle {
                         mirror:!!clipTile.dataClip.reversed
                         height:parent.height-10;y:10;fillMode:Image.Stretch
                     }
+                    readonly property bool sepActive:clipTile.geom.track<0 && (editor.analysis.activeAudioIds||[]).includes(clipTile.dataClip.id)
+                    readonly property bool sepQueued:clipTile.geom.track<0 && (editor.analysis.queuedAudioIds||[]).includes(clipTile.dataClip.id)
+                    readonly property bool sepFailed:clipTile.geom.track<0 && (editor.analysis.failedAudioIds||[]).includes(clipTile.dataClip.id)
+                    readonly property string sepTag:{
+                        if (clipTile.geom.track>=0 || !clipTile.dataClip.separation) return ""
+                        const zh=!!editor.analysis.zh
+                        const mode=clipTile.dataClip.separation==="voice"?(zh?"人声":"Voice"):(zh?"背景音":"Background")
+                        if (clipTile.sepActive) return "   "+mode+" "+Math.round(editor.analysis.progress||0)+"%"
+                        if (clipTile.sepQueued) return "   "+mode+(zh?" 等待中":" · Queued")
+                        if (clipTile.sepFailed) return zh?"   分离失败":"   Separation Failed"
+                        return "   "+mode
+                    }
+                    Rectangle {
+                        objectName:"clipSepSweep"
+                        visible:clipTile.sepActive;x:0;y:0;height:parent.height
+                        width:parent.width*Math.max(0,Math.min(1,(editor.analysis.progress||0)/100))
+                        color:"#24ffffff"
+                    }
+                    Rectangle {
+                        objectName:"clipSepBar"
+                        visible:clipTile.sepActive || clipTile.sepQueued || clipTile.sepFailed
+                        anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;height:3
+                        color:"#66000000"
+                        Rectangle {
+                            height:parent.height
+                            width:clipTile.sepFailed?parent.width:clipTile.sepQueued?Math.max(6,parent.width*0.2):Math.max(2,parent.width*Math.max(0,Math.min(1,(editor.analysis.progress||0)/100)))
+                            color:clipTile.sepFailed?"#e5735c":uiTheme.accent
+                        }
+                    }
                     Item {
                         id:strip;anchors.fill:parent;visible:clipTile.geom.track>0 && !clipTile.dataClip.isTitle && !clipTile.dataClip.solid && timeline.appRoot.strip
                         property int tile:Math.max(1,Math.ceil(height*16/9))
@@ -403,7 +432,7 @@ Rectangle {
                     Text {
                         x:8;y:2;width:parent.width-12;color:"white";elide:Text.ElideRight
                         font.pixelSize:11;font.weight:Font.DemiBold
-                        textFormat:Text.PlainText;text:clipTile.dataClip.isTitle?clipTile.dataClip.title.string.replace(/\n/g," "):clipTile.asset.name+(clipTile.dataClip.freeze?"   Freeze":(clipTile.dataClip.reversed?"   ◀":"")+(clipTile.dataClip.ramp.length?"   Ramp":clipTile.dataClip.speed!==1?"   "+Math.round(clipTile.dataClip.speed*100)+"%":""))+(clipTile.dataClip.effects.grade?.look?"   "+clipTile.dataClip.effects.grade.look:"")+(clipTile.dataClip.gain?"   "+clipTile.dataClip.gain.toFixed(1)+" dB":"")
+                        textFormat:Text.PlainText;text:clipTile.dataClip.isTitle?clipTile.dataClip.title.string.replace(/\n/g," "):clipTile.asset.name+(clipTile.dataClip.freeze?"   Freeze":(clipTile.dataClip.reversed?"   ◀":"")+(clipTile.dataClip.ramp.length?"   Ramp":clipTile.dataClip.speed!==1?"   "+Math.round(clipTile.dataClip.speed*100)+"%":""))+(clipTile.dataClip.effects.grade?.look?"   "+clipTile.dataClip.effects.grade.look:"")+(clipTile.dataClip.gain?"   "+clipTile.dataClip.gain.toFixed(1)+" dB":"")+clipTile.sepTag
                     }
                     Rectangle {
                         anchors.fill:parent;color:"transparent";radius:6
@@ -587,17 +616,41 @@ Rectangle {
         }
     }
     Menu {
-        id:menu
+        id:menu;objectName:"clipContextMenu"
+        property bool sepShown:false
+        onAboutToShow:{
+            const showSep=!!timeline.contextClip && timeline.contextClip.track<0 && editor.analysis.sound
+            const entry=menu.itemAt(4)
+            if (entry) {
+                entry.visible=showSep
+                entry.height=showSep?entry.implicitHeight:0
+            }
+            sepShown=showSep
+        }
         MenuItem {text:"Split at Playhead";enabled:!!timeline.contextClip && timeline.appRoot.frame>timeline.contextClip.start && timeline.appRoot.frame<timeline.contextClip.start+timeline.contextClip.length;onTriggered:timeline.appRoot.command("Split")}
         MenuItem {text:"Group Clips";enabled:editor.canGroup;onTriggered:timeline.appRoot.command("Group")}
         MenuItem {text:"Ungroup Clips";enabled:editor.clips.some(c=>c.selected && c.grouped);onTriggered:timeline.appRoot.command("Ungroup")}
         MenuItem {text:"Edit Clip Within Group";visible:!!timeline.contextClip?.grouped;height:visible?implicitHeight:0;onTriggered:editor.pickWithin(timeline.contextClip.id)}
         Menu {
+            id:sepMenu;objectName:"separateMenu"
             title:editor.analysis.title
             enabled:editor.analysis.sound && !editor.analysis.locked
-            MenuItem {text:editor.analysis.voice;checkable:true;checked:editor.analysis.mode==="voice";onTriggered:editor.separate("voice")}
-            MenuItem {text:editor.analysis.background;checkable:true;checked:editor.analysis.mode==="background";onTriggered:editor.separate("background")}
-            MenuItem {text:editor.analysis.original;checkable:true;checked:editor.analysis.mode==="";onTriggered:editor.separate("")}
+            readonly property bool isWorking:!!timeline.contextClip && ((editor.analysis.activeAudioIds||[]).includes(timeline.contextClip.id) || (editor.analysis.queuedAudioIds||[]).includes(timeline.contextClip.id))
+            readonly property bool hasFailed:!!timeline.contextClip && (editor.analysis.failedAudioIds||[]).includes(timeline.contextClip.id)
+            MenuItem {objectName:"separate_original";text:editor.analysis.original;checkable:true;checked:editor.analysis.mode==="";onTriggered:editor.separate("")}
+            MenuItem {objectName:"separate_voice";text:editor.analysis.voice;checkable:true;checked:editor.analysis.mode==="voice";onTriggered:editor.separate("voice")}
+            MenuItem {objectName:"separate_background";text:editor.analysis.background;checkable:true;checked:editor.analysis.mode==="background";onTriggered:editor.separate("background")}
+            MenuSeparator {visible:sepMenu.isWorking || sepMenu.hasFailed;height:visible?implicitHeight:0}
+            MenuItem {
+                visible:sepMenu.isWorking;height:visible?implicitHeight:0
+                text:editor.analysis.zh?"取消分离":"Cancel Separation"
+                onTriggered:editor.cancelAnalysis()
+            }
+            MenuItem {
+                visible:sepMenu.hasFailed;height:visible?implicitHeight:0
+                text:editor.analysis.zh?"重试":"Retry"
+                onTriggered:editor.retryAnalysis()
+            }
         }
         MenuItem {text:"Detach Audio";enabled:editor.clips.some(c=>c.selected && c.linked);onTriggered:timeline.appRoot.command("Detach audio")}
         MenuItem {

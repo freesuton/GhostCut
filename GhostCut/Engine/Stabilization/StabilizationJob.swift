@@ -47,6 +47,8 @@ final class StabilizationJob: ObservableObject {
     func adjust(_ clip: Clip, options: StabilizationSettings, in model: EditorModel) {
         guard let motion = clip.stabilization?.motion else { return }
         if options.mode == .perspective && motion.steps.first?.homography == nil { return }
+        // Cancel any in-flight adjustment on the same clip so rapid slider changes never drop.
+        if active == clip.id { cancel() }
         batch([clip], in: model, options: [clip.id: options])
     }
 

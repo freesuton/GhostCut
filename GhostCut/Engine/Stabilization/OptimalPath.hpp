@@ -17,13 +17,16 @@ void refineAxis(const double *times, const double *raw, double *values, int coun
     const double dt = (times[count-1]-times[0]) / (count-1);
     if (!(dt > 0)) return;
     const double rate = std::clamp(1./(30*dt), .5, 3.);
-    const double penalties[] = {0, .00065, .008, .024};
+    // DaVinci-aligned L1 sparsity weights: lock stationary tremor and flatten
+    // acceleration/jerk into clean piecewise-constant or linear camera moves.
+    const double penalties[] = {0, .0045, .045, .12};
+    const double strengthScale = smooth * (0.6 + 1.4 * smooth);
     std::vector<double> guide(values, values+count), rhs(count);
     std::vector<Band> matrix(count);
     std::vector<Difference> rows;
     rows.reserve(count*3);
     // Non-uniform divided differences preserve a constant angular or linear
-    // pan even when frame intervals vary. Relax the velocity term during pans.
+    // pan even when frame intervals vary. Smoothly relax velocity lock during pans.
     for (int i=1; i<count; ++i) {
         for (int k=1; k<=std::min(i,3); ++k) {
             Band c{};
@@ -35,20 +38,21 @@ void refineAxis(const double *times, const double *raw, double *values, int coun
                     c[j]/=std::copysign(std::max(.25,std::abs(diff)),diff);
                 }
             }
-            double w = penalties[k]*smooth*std::pow(rate,k);
+            double w = penalties[k]*strengthScale*std::pow(rate,k);
             if (k==1) {
                 double v=std::abs(guide[i]-guide[i-1])*rate;
-                if (v>.0005) w=0;
+                double ratio=v/0.004;
+                w /= (1.0 + ratio*ratio);
             }
             rows.push_back({c,w,i,k});
         }
     }
-    for (int pass=0; pass<7; ++pass) {
+    for (int pass=0; pass<10; ++pass) {
         for (int i=0; i<count; ++i) {
             // Soft crop constraint pulls the trajectory toward the source before
             // the exact four-corner fit limits the final warp.
             double extra=std::max(0.,std::abs(values[i]-raw[i])-budget);
-            double pull=std::min(12.,extra/(budget+.001)*3.);
+            double pull=std::min(40.,extra/(budget+1e-4)*8.);
             matrix[i]={1+pull,0,0,0};
             rhs[i]=guide[i]+pull*raw[i];
         }

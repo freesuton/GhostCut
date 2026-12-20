@@ -459,11 +459,6 @@ struct InspectorView: View {
             }
         }
 
-        let sounds = model.project.audioSeparationClips(for: ids)
-        if !sounds.isEmpty {
-            AudioSeparationSection(model: model, store: model.media.separation, clips: sounds)
-        }
-
         let movable = visual.filter(\.isTransformable)
         if !movable.isEmpty {
             transformSection(movable)
@@ -2259,76 +2254,6 @@ private struct AddEffectButton: View {
     }
 }
 
-private struct AudioSeparationSection: View {
-    let model: EditorModel
-    @ObservedObject var store: AudioSeparationStore
-    let clips: [Clip]
-
-    private var keys: Set<SeparationKey> { Set(clips.compactMap { SeparationKey($0, in: model.project) }) }
-    private var locked: Bool { clips.contains { model.project.isLocked($0.trackID) } }
-
-    private func apply(_ mode: VoiceIsolation.Mode?) {
-        model.setAudioSeparation(mode, for: Set(clips.map(\.id)))
-    }
-
-    private func choice(_ mode: VoiceIsolation.Mode?, _ hint: String) -> some View {
-        let selected = clips.allSatisfy { $0.matchesAudioSeparation(mode) }
-        return Button { if !selected { apply(mode) } } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "checkmark").opacity(selected ? 1 : 0).frame(width: 14)
-                Text(SeparationLabels.choice(mode))
-            }
-                .font(.system(size: 11.5, weight: .medium))
-                .padding(.horizontal, 8)
-                .foregroundStyle(selected ? Theme.text : Theme.textDim)
-                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(selected ? 0.15 : 0)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(hint)
-    }
-
-    var body: some View {
-        let working = keys.compactMap { store.progress[$0] }
-        let error = keys.compactMap { store.failures[$0] }.first
-        let chinese = SeparationLabels.chinese
-        InspectorSection(SeparationLabels.title, marked: !keys.isEmpty) {
-            VStack(spacing: 2) {
-                choice(nil, chinese ? "恢复未经分离的音频" : "Restore the original recording")
-                choice(.voice, chinese ? "保留对话，抑制音乐和环境声" : "Keep speech and suppress other sounds")
-                choice(.background, chinese ? "保留环境声、音乐和音效，抑制人声" : "Keep ambience, music and effects")
-            }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.045)))
-            .disabled(locked)
-            if locked {
-                Text(chinese ? "请先解锁音轨。" : "Unlock the audio track to change separation.")
-            } else if !working.isEmpty {
-                let value = working.reduce(0, +) / Double(working.count)
-                HStack {
-                    ProgressView(value: value).controlSize(.small)
-                    Text("\(Int(value * 100))%").monospacedDigit()
-                    Button(chinese ? "取消" : "Cancel") { apply(nil) }.controlSize(.small)
-                }
-                let modes = Set(clips.compactMap { $0.voiceIsolation?.mode })
-                let target = modes.count == 1 ? SeparationLabels.choice(modes.first) : SeparationLabels.title
-                Text(target + (chinese ? " · 处理中，完成前播放原声。" : " · Processing locally. Original plays until ready."))
-            } else if let error {
-                Text(error).foregroundStyle(Theme.accent)
-                Button(chinese ? "重试" : "Retry") { store.retry(keys, media: model.media) }
-            } else if clips.contains(where: { $0.voiceIsolation?.on == true && $0.voiceIsolation?.mode == nil }) {
-                Text("Classic Voice Isolation is active. Choose a mode to replace it.")
-            } else if Set(clips.map { $0.voiceIsolation?.mode }).count > 1 {
-                Text("Mixed selection")
-            }
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(Theme.textDim)
-    }
-}
-
 /// While a file's sound is being split for Voice Isolation: a small spinner and how far along, beside the section's title.
 private struct EnhanceStatus: View {
     @ObservedObject var media: MediaStore
@@ -4054,6 +3979,7 @@ private struct StabilizationSection: View {
     }
 
     @State private var draft = StabilizationSettings()
+    @State private var draggingSlider = false
 
     private func update() {
         guard let path = clip.stabilization, path.settings != draft, path.motion != nil else { return }
@@ -4071,8 +3997,14 @@ private struct StabilizationSection: View {
         HStack(spacing: 8) {
             Text(label).frame(width: 100, alignment: .leading)
             Slider(value: Binding(get: { draft[keyPath: key] },
-                                  set: { draft[keyPath: key] = $0 }), in: 0...1, step: 0.01,
-                   onEditingChanged: { editing in if !editing { update() } })
+                                  set: {
+                                      draft[keyPath: key] = $0
+                                      if !draggingSlider { update() }
+                                  }), in: 0...1, step: 0.01,
+                   onEditingChanged: { editing in
+                       draggingSlider = editing
+                       if !editing { update() }
+                   })
                 .accessibilityLabel(label)
             Text(String(format: "%.2f", draft[keyPath: key])).monospacedDigit()
                 .frame(width: 36, alignment: .trailing)
@@ -4138,7 +4070,7 @@ private struct StabilizationSection: View {
                         StrengthKeys(model:model, clock:model.clock, clip:clip, path:path, settings:$draft, apply:update)
                     }
                 }
-                .disabled(job.active != nil || path?.enabled == false || path?.covers(clip, length: length) == false)
+                .disabled(path?.enabled == false || path?.covers(clip, length: length) == false || (job.active != nil && job.active != clip.id))
             }
             if let failure = job.failures[clip.id] {
                 Text(failure).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

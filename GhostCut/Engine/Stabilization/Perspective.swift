@@ -48,9 +48,9 @@ struct WarpQuad: Codable, Hashable {
         let pixels = Point(aspect, 1)
         let residual = max(simd_length((tl - fitted.tl) * pixels), simd_length((tr - fitted.tr) * pixels),
                            simd_length((br - fitted.br) * pixels), simd_length((bl - fitted.bl) * pixels))
-        // Leave small corrections alone. Ease into a ceiling of 2.5% of frame
-        // height so estimates near the limit do not switch abruptly.
-        let knee = 0.018, limit = 0.025
+        // Leave moderate perspective keystone corrections intact. Ease into an 8.5% ceiling
+        // so pitch/yaw stabilization works clearly without folding edges.
+        let knee = 0.045, limit = 0.085
         guard residual > knee else { return self }
         let bounded = knee + (limit - knee) * (1 - exp(-(residual - knee) / (limit - knee)))
         let amount = bounded / residual
@@ -70,8 +70,8 @@ struct WarpQuad: Codable, Hashable {
             let next = p[(i+2)%4]-p[(i+1)%4]
             let opposite = p[(i+3)%4]-p[(i+2)%4]
             let room = cross(p[i],side)
-            guard room > 0.01, cross(side,next) > 0.55,
-                  simd_length(side) < 1.35, simd_length(side) < 1.18*simd_length(opposite) else { return nil }
+            guard room > 0.01, cross(side,next) > 0.45,
+                  simd_length(side) < 1.65, simd_length(side) < 1.32*simd_length(opposite) else { return nil }
             z = max(z, (abs(side.x)+abs(side.y))*0.5/room)
         }
         return z
@@ -118,9 +118,9 @@ extension CameraMotion {
         }
         let local = CameraMotion(aspect:aspect, steps:localSteps)
         let weights = local.confidenceWeights(settings)
-        let top = try local.targets(upper,settings), bottom = try local.targets(lower,settings)
+        let top = try local.targets(upper, settings, cornerAxes: true), bottom = try local.targets(lower, settings, cornerAxes: true)
         var samples = fallback.samples
-        let cap = 1/(0.70+0.30*settings.croppingRatio)
+        let cap = 1.0 / max(0.25, min(1.0, settings.croppingRatio))
         var zoom = 1.0
         for i in frames.indices {
             if i.isMultiple(of: 100) { try Task.checkCancellation() }

@@ -171,6 +171,7 @@ final class TimelineCanvas: NSView {
         registerForDraggedTypes([.fileURL, .string])
 
         model.objectWillChange.sink { [weak self] _ in self?.needsDisplay = true }.store(in: &bag)
+        model.media.separation.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &bag)
         model.$editingMarker.receive(on: DispatchQueue.main).sink { [weak self] id in self?.showMarkerPanel(id) }.store(in: &bag)
         model.view.objectWillChange.sink { [weak self] _ in
             self?.needsDisplay = true
@@ -1210,9 +1211,11 @@ final class TimelineCanvas: NSView {
                 })
             }
             menu.addItem(ActionItem("Detach Audio", enabled: model.selectionIsLinked) { model.detachAudio() })
-            if !model.project.audioSeparationClips(for: [h.clip.id]).isEmpty {
+            if h.clip.kind == .audio, !model.project.audioSeparationClips(for: [h.clip.id]).isEmpty {
                 let sounds = model.project.audioSeparationClips(for: model.selection.union([h.clip.id]))
                 let ids = Set(sounds.map(\.id))
+                let keys = Set(sounds.compactMap { SeparationKey($0, in: model.project) })
+                let store = model.media.separation
                 let canEdit = !model.project.isLocked(h.clip.trackID)
                     && sounds.allSatisfy { !model.project.isLocked($0.trackID) }
                 let item = NSMenuItem(title: SeparationLabels.title, action: nil, keyEquivalent: "")
@@ -1225,6 +1228,21 @@ final class TimelineCanvas: NSView {
                     submenu.addItem(ActionItem(title, enabled: canEdit, checked: checked) {
                         if !checked { model.setAudioSeparation(mode, for: ids) }
                     })
+                }
+                let isWorking = keys.contains { store.progress[$0] != nil }
+                let failedKeys = Set(keys.filter { store.failures[$0] != nil })
+                if isWorking || !failedKeys.isEmpty {
+                    submenu.addItem(.separator())
+                    if isWorking {
+                        submenu.addItem(ActionItem(SeparationLabels.chinese ? "取消分离" : "Cancel Separation", enabled: canEdit) {
+                            model.setAudioSeparation(nil, for: ids)
+                        })
+                    }
+                    if !failedKeys.isEmpty {
+                        submenu.addItem(ActionItem(SeparationLabels.chinese ? "重试" : "Retry", enabled: canEdit) {
+                            store.retry(failedKeys, media: model.media)
+                        })
+                    }
                 }
                 item.submenu = submenu
                 item.isEnabled = canEdit
@@ -1999,6 +2017,22 @@ final class TimelineCanvas: NSView {
             }
         case .audio:
             drawWaveform(c, in: r, visible: visible, ctx: ctx)
+            if let sepKey = SeparationKey(c, in: model.project) {
+                let store = model.media.separation
+                if let progress = store.progress[sepKey] {
+                    let frac = CGFloat(min(1, max(0, progress)))
+                    ctx.setFillColor(NSColor(white: 1, alpha: 0.14).cgColor)
+                    ctx.fill(CGRect(x: r.minX, y: r.minY, width: r.width * frac, height: r.height))
+                    let barH: CGFloat = 3
+                    ctx.setFillColor(NSColor(white: 0, alpha: 0.45).cgColor)
+                    ctx.fill(CGRect(x: r.minX, y: r.maxY - barH, width: r.width, height: barH))
+                    ctx.setFillColor(Theme.NS.accent.cgColor)
+                    ctx.fill(CGRect(x: r.minX, y: r.maxY - barH, width: max(2, r.width * frac), height: barH))
+                } else if store.failures[sepKey] != nil {
+                    ctx.setFillColor(Theme.NS.alert.cgColor)
+                    ctx.fill(CGRect(x: r.minX, y: r.maxY - 3, width: r.width, height: 3))
+                }
+            }
         case .solid:
             ctx.setFillColor(c.color.nsColor.cgColor)
             ctx.fill(CGRect(x: r.minX, y: r.maxY - 5, width: r.width, height: 5))
@@ -2026,6 +2060,22 @@ final class TimelineCanvas: NSView {
             if c.isFreeze { label += "   Freeze" } else if abs(c.speed - 1) > 0.001 { label += "   \(Int((c.speed * 100).rounded()))%" }
             if c.isReversed { label += "   Reversed" }
             if c.kind == .audio, abs(c.gainDB) > 0.05 { label += "   " + formatDB(c.gainDB) }
+            if c.kind == .audio, let sepMode = c.voiceIsolation?.mode, c.usesSeparation {
+                let zh = SeparationLabels.chinese
+                let shortMode = sepMode == .voice ? (zh ? "人声" : "Voice") : (zh ? "背景音" : "Background")
+                if let sepKey = SeparationKey(c, in: model.project) {
+                    let store = model.media.separation
+                    if let progress = store.progress[sepKey] {
+                        label += "   \(shortMode) \(Int((progress * 100).rounded()))%"
+                    } else if store.failures[sepKey] != nil {
+                        label += zh ? "   分离失败" : "   Separation Failed"
+                    } else {
+                        label += "   \(shortMode)"
+                    }
+                } else {
+                    label += "   \(shortMode)"
+                }
+            }
             var lx = max(r.minX, 0) + 8
             if r.width > 36, c.fadeIn > 0 { lx = max(lx, fadeHandleX(c, r, fadeIn: true) + 10) }
             ctx.saveGState()

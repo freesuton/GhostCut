@@ -107,10 +107,16 @@ struct Step {
     double weight;
 };
 // Local linear regression avoids slowing down constant-speed pans near the ends.
-// Solve each shot independently, using the same L1 refinement as CameraPath.swift.
-std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& steps,QJsonObject opts) {
+// Solve each shot independently, using the exact same DaVinci-aligned curves and
+// L1 refinement as CameraPath.swift.
+std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& steps,QJsonObject opts,double aspect,bool cornerAxes=false) {
     auto out=raw;
-    double smooth=opts["smooth"].toDouble(), sigma=.04+.48*smooth;
+    const double smooth=std::clamp(opts["smooth"].toDouble(),0.,1.);
+    const double ratio=std::clamp(opts["croppingRatio"].toDouble(),0.,1.);
+    const double headroom=1.0-ratio;
+    const bool autoZoom=opts["autoZoom"].toBool();
+    const double cropScale=autoZoom?(0.15+1.70*headroom):1.0;
+    const double sigma=(0.03+0.35*smooth+1.80*smooth*smooth)*cropScale;
     for(int start=0,end=0;start<int(raw.size());start=end){
         ++end;
         while(end<int(raw.size()) && steps[end].segment==steps[start].segment)++end;
@@ -135,14 +141,19 @@ std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& 
             if(det>1e-12)out[i]+=(v*wtt-vt*wt)/det;
         }
         if(opts["optimizePath"].toBool()){
-            double budget=opts["autoZoom"].toBool()?.15*(1-opts["croppingRatio"].toDouble()):1e6;
+            const std::array<double,4> budgets=!autoZoom
+                ? std::array<double,4>{1e6,1e6,1e6,1e6}
+                : cornerAxes
+                ? std::array<double,4>{0.5*headroom,0.5*headroom,0.5*headroom,0.5*headroom}
+                : std::array<double,4>{0.5*headroom*aspect,0.5*headroom,0.35*headroom,0.5*headroom};
+            const double effectiveSmooth=std::min(1.5,smooth*cropScale);
             for(int axis=0;axis<4;++axis){
                 check();
                 std::vector<double> times,source,result;
                 for(int i=start;i<end;++i){
                     times.push_back(steps[i].time);source.push_back(raw[i][axis]);result.push_back(out[i][axis]);
                 }
-                if(GCRefineAxis(times.data(),source.data(),result.data(),end-start,smooth,budget))
+                if(GCRefineAxis(times.data(),source.data(),result.data(),end-start,effectiveSmooth,budgets[axis]))
                     for(int i=start;i<end;++i)if(std::isfinite(result[i-start]))out[i][axis]=result[i-start];
             }
         }
@@ -168,7 +179,7 @@ double needed(const Quad& q) {
     for(int i=0;i<4;++i){
         Point side=q[(i+1)%4]-q[i],next=q[(i+2)%4]-q[(i+1)%4],opp=q[(i+3)%4]-q[(i+2)%4];
         double room=q[i].cross(side);
-        if(!(room>.01 && side.cross(next)>.55 && cv::norm(side)<1.35 && cv::norm(side)<1.18*cv::norm(opp)))return 1e9;
+        if(!(room>.01 && side.cross(next)>.45 && cv::norm(side)<1.65 && cv::norm(side)<1.32*cv::norm(opp)))return 1e9;
         zoom=std::max(zoom,.5*(std::abs(side.x)+std::abs(side.y))/room);
     }
     return zoom;
@@ -185,8 +196,8 @@ Quad limitDistortion(const Quad& q,double aspect) {
     auto fitted=rigid(center.x,center.y,a,b,aspect);
     double residual=0;
     for(int i=0;i<4;++i)residual=std::max(residual,std::hypot((q[i].x-fitted[i].x)*aspect,q[i].y-fitted[i].y));
-    if(residual<=.018)return q;
-    double k=(.018+.007*(1-std::exp(-((residual-.018)/.007))))/residual;
+    if(residual<=.045)return q;
+    double k=(.045+.040*(1-std::exp(-((residual-.045)/.040))))/residual;
     for(int i=0;i<4;++i)fitted[i]+=(q[i]-fitted[i])*k;
     return fitted;
 }
@@ -308,11 +319,12 @@ QJsonObject analysis::stabilize(const Request& r,std::function<void(int)> report
     }
     auto safe=opts;
     if(uncertain>std::max(3,n/20))safe["optimizePath"]=false;
-    auto target=targets(raw,steps,safe);
-    if(perspective){upper=targets(upper,steps,opts);lower=targets(lower,steps,opts);}
+    auto target=targets(raw,steps,safe,aspect,false);
+    if(perspective){upper=targets(upper,steps,opts,aspect,true);lower=targets(lower,steps,opts,aspect,true);}
     QJsonArray samples;
     std::vector<Quad> corners;
-    double zoom=1,cap=1/(.7+.3*opts["croppingRatio"].toDouble());
+    const double retainedMin=std::max(0.25,std::min(1.0,opts["croppingRatio"].toDouble()));
+    double zoom=1,cap=1.0/retainedMin;
     bool automatic=opts["autoZoom"].toBool();
     for(int i=0;i<n;++i){
         check();

@@ -279,32 +279,6 @@ Rectangle {
                 SpeedControl {visible:playback.expanded && !!panel.first?.timed;clip:panel.first;appRoot:panel.appRoot}
             }
             Section {
-                id:separation;title:editor.analysis.title;visible:editor.analysis.sound
-                ColumnLayout {
-                    Layout.fillWidth:true;spacing:2;visible:separation.expanded
-                    Repeater {
-                        model:["original","voice","background"]
-                        Tool {
-                            required property string modelData
-                            objectName:"separate_"+modelData
-                            readonly property string mode:modelData==="original"?"":modelData
-                            text:editor.analysis[modelData];Layout.fillWidth:true
-                            checked:editor.analysis.mode===mode;enabled:!editor.analysis.locked
-                            flatStyle:!checked
-                            onClicked:editor.separate(mode)
-                            Text {anchors.left:parent.left;anchors.leftMargin:12;anchors.verticalCenter:parent.verticalCenter;text:"✓";color:uiTheme.text;visible:parent.checked}
-                        }
-                    }
-                    Text {
-                        visible:editor.analysis.locked;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim
-                        text:editor.analysis.zh?"请先解锁音轨。":"Unlock the audio track to change separation."
-                    }
-                    AnalysisProgress {visible:editor.analysis.kind==="audio"}
-                    Text {visible:!!text;text:editor.analysis.audioError;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.accent}
-                    Tool {visible:!!editor.analysis.audioError;text:editor.analysis.zh?"重试":"Retry";onClicked:editor.retryAnalysis()}
-                }
-            }
-            Section {
                 id:camera;title:"Stabilization";visible:!!panel.visual?.timed
                 readonly property var path:panel.visual?.stabilization||({})
                 readonly property bool hasPath:!!path.settings
@@ -352,7 +326,7 @@ Rectangle {
                             camera.hasPath && !camera.path.adjustable?"Reanalyze once to unlock all controls.":"")
                     }
                     ColumnLayout {
-                        enabled:!camera.locked && !camera.running && (!camera.hasPath || (camera.path.adjustable && camera.path.enabled && camera.path.covers))
+                        enabled:!camera.locked && !(camera.running && !editor.analysis.adjusting) && (!camera.hasPath || (camera.path.adjustable && camera.path.enabled && camera.path.covers))
                         Layout.fillWidth:true
                         Choice {
                             label:"Mode";options:["Translation","Similarity","Perspective"]

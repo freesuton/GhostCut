@@ -227,12 +227,27 @@ QVariantMap Editor::analysis() const {
     }
     const auto* next=activeJob?&activeJob->request:analysisQueue.empty()?nullptr:&analysisQueue.head();
     const bool zh=QLocale::system().language()==QLocale::Chinese;
+    QVariantList activeAudioIds,queuedAudioIds,failedAudioIds;
+    const QString activeAudioKey=(activeJob && !activeJob->request.video)?activeJob->request.key:QString();
+    QSet<QString> queuedAudioKeys;
+    for (const auto& r:analysisQueue) if (!r.video) queuedAudioKeys.insert(r.key);
+    if (!activeAudioKey.isEmpty() || !queuedAudioKeys.isEmpty() || !analysisErrors.isEmpty()) {
+        auto plan=fx::overlaps(s,s.clips);
+        for (const auto& c:s.clips) if (c.track<0 && c.usesStem()) {
+            const auto key=interval(c,library.at(c.asset),s.rate,plan[c.id]).key;
+            if (!activeAudioKey.isEmpty() && key==activeAudioKey) activeAudioIds.append(c.id);
+            else if (queuedAudioKeys.contains(key)) queuedAudioIds.append(c.id);
+            if (analysisErrors.contains(key)) failedAudioIds.append(c.id);
+        }
+    }
 #ifndef GC_AUDIO_READY
     first=true;
 #endif
     return {{"sound",!first},{"locked",locked},{"mode",mode},{"zh",zh},{"progress",progress},
+        {"activeAudioIds",activeAudioIds},{"queuedAudioIds",queuedAudioIds},{"failedAudioIds",failedAudioIds},
         {"audioError",analysisErrors.isEmpty()?QString():analysisErrors.first()},{"cameraError",cameraError},
-        {"kind",next?(next->video?"video":"audio"):""},{"count",analysisQueue.size()+(activeJob?1:0)},
+        {"kind",next?(next->video?"video":"audio"):""},{"adjusting",next?(next->video && next->adjust):false},
+        {"count",analysisQueue.size()+(activeJob?1:0)},
         {"id",next?next->id:0},{"title",zh?"音频分离":"Audio Separation"},
         {"voice",zh?"只保留人声":"Keep Voice Only"},{"background",zh?"只保留背景音":"Keep Background Only"},
         {"original",zh?"还原原声":"Restore Original Audio"}};
@@ -257,7 +272,16 @@ void Editor::stabilize(QString action,QVariantMap options) {
     if(action=="range")pendingRanges.clear();
     bool direct=action=="reset" || action=="toggle";
     if(!direct && action!="start" && action!="adjust" && action!="range")return;
-    if(!direct && action!="range" && activeJob && activeJob->request.video)return;
+    QHash<int,QJsonObject> pendingSettings;
+    if(!direct && action!="range" && activeJob && activeJob->request.video) {
+        if (action=="adjust" && activeJob->request.adjust) {
+            if (targets.contains(activeJob->request.id)) pendingSettings[activeJob->request.id]=activeJob->request.settings;
+            activeJob->request.cancelled=true;
+            activeJob->requestInterruption();
+            for (const auto& q:analysisQueue) if (q.video && q.adjust && targets.contains(q.id)) pendingSettings[q.id]=q.settings;
+            analysisQueue.removeIf([&](const Request& q){return q.video && q.adjust && targets.contains(q.id);});
+        } else return;
+    }
     cameraError.clear();
     if (!direct) {
         cameraTotal=cameraProcessed=cameraApplied=cameraHits=0;
@@ -283,7 +307,7 @@ void Editor::stabilize(QString action,QVariantMap options) {
         if(r.adjust && (existing["motion"].toObject()["steps"].toArray().empty() ||
            !summary(c,next.rate)["covers"].toBool()))continue;
         r.existing=existing;
-        r.settings=existing["settings"].toObject();
+        r.settings=pendingSettings.contains(c.id)?pendingSettings.value(c.id):existing["settings"].toObject();
         for(auto it=options.cbegin();it!=options.cend();++it)if(it.key()!="force")r.settings[it.key()]=QJsonValue::fromVariant(it.value());
         analysisQueue.enqueue(r);
         ++cameraTotal;

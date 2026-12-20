@@ -66,10 +66,16 @@ struct CameraMotion: Codable, Hashable {
     }
 
     // A local linear fit preserves constant-speed pans, including near shot boundaries.
-    func targets(_ path: [Pose], _ settings: StabilizationSettings) throws -> [Pose] {
+    // Smooth controls the temporal horizon (DaVinci-aligned nonlinear curve), while
+    // Cropping Ratio scales both the spatial headroom budget and final max zoom.
+    func targets(_ path: [Pose], _ settings: StabilizationSettings, cornerAxes: Bool = false) throws -> [Pose] {
         var result = path
         var start = 0
-        let sigma = 0.04 + 0.48 * settings.smooth
+        let smooth = max(0, min(1, settings.smooth))
+        let ratio = max(0, min(1, settings.croppingRatio))
+        let headroom = 1.0 - ratio
+        let cropScale = settings.autoZoom ? (0.15 + 1.70 * headroom) : 1.0
+        let sigma = (0.03 + 0.35 * smooth + 1.80 * smooth * smooth) * cropScale
         while start < path.count {
             var end = start + 1
             while end < path.count && steps[end].segment == steps[start].segment { end += 1 }
@@ -80,7 +86,7 @@ struct CameraMotion: Codable, Hashable {
                     result[i] = path[(start + end) / 2]
                     continue
                 }
-                if settings.smooth == 0 { continue }
+                if smooth == 0 { continue }
                 let time = steps[i].time
                 while left < i && time - steps[left].time > 3 * sigma { left += 1 }
                 var w = 0.0, wt = 0.0, wtt = 0.0
@@ -99,14 +105,17 @@ struct CameraMotion: Codable, Hashable {
                 let det = w * wtt - wt * wt
                 if det > 1e-12 { result[i] += (v * wtt - vt * wt) / det }
             }
-            if settings.optimizePath != false && !settings.cameraLock && settings.smooth > 0 {
+            if settings.optimizePath != false && !settings.cameraLock && smooth > 0 {
                 let times = steps[start..<end].map(\.time)
-                let budget = settings.autoZoom ? 0.15 * (1 - settings.croppingRatio) : 1e6
+                let axisBudgets: [Double] = !settings.autoZoom ? [1e6, 1e6, 1e6, 1e6] :
+                    cornerAxes ? [0.5 * headroom, 0.5 * headroom, 0.5 * headroom, 0.5 * headroom] :
+                    [0.5 * headroom * aspect, 0.5 * headroom, 0.35 * headroom, 0.5 * headroom]
+                let effectiveSmooth = min(1.5, smooth * cropScale)
                 for axis in 0..<4 {
                     try Task.checkCancellation()
                     let raw = path[start..<end].map { $0[axis] }
                     var values = result[start..<end].map { $0[axis] }
-                    if GCRefineAxis(times, raw, &values, Int32(times.count), settings.smooth, budget) == 1 {
+                    if GCRefineAxis(times, raw, &values, Int32(times.count), effectiveSmooth, axisBudgets[axis]) == 1 {
                         for (j,value) in values.enumerated() where value.isFinite { result[start+j][axis] = value }
                     }
                 }
@@ -169,7 +178,9 @@ struct CameraMotion: Codable, Hashable {
         if uncertain > max(3, steps.count/20) { solution.optimizePath = false }
         let target = try targets(path, solution)
         var zoom = 1.0
-        let maximum = 1 / (0.70 + 0.30 * settings.croppingRatio)
+        // DaVinci-aligned Cropping Ratio: minimum retained frame ratio (clamped to [0.25, 1.0]).
+        let retainedMin = max(0.25, min(1.0, settings.croppingRatio))
+        let maximum = 1.0 / retainedMin
         var samples = [Sample]()
         samples.reserveCapacity(path.count)
         for i in path.indices {
