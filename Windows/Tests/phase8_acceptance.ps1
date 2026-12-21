@@ -1,8 +1,8 @@
 ﻿# Phase 8 Windows 11 real-machine acceptance harness.
-# Run in PowerShell 7 on a physical Windows 11 x64 machine against an installed GhostCut Dev
+# Run in PowerShell 7 on a physical Windows 11 x64 machine against an installed GhostCut
 # folder or a built Windows x64 output directory. Never modifies real user AI client configs.
 param(
-    [string]$AppDir = "$env:LOCALAPPDATA\Programs\GhostCut Dev",
+    [string]$AppDir = "$env:LOCALAPPDATA\Programs\GhostCut",
     [string]$OutputDir = (Join-Path (Get-Location) "phase8-output"),
     [string]$Installer = "",
     [switch]$RunInstallerTest
@@ -15,7 +15,7 @@ $shotsDir = Join-Path $OutputDir "screenshots"
 $mediaDir = Join-Path $OutputDir "media"
 New-Item -ItemType Directory -Path $shotsDir, $mediaDir -Force | Out-Null
 
-$exe = Join-Path $AppDir "GhostCutDev.exe"
+$exe = Join-Path $AppDir "GhostCut.exe"
 $mcp = Join-Path $AppDir "ghostcut-mcp.exe"
 $sep = Join-Path $AppDir "gc-separate.exe"
 $ffmpeg = Join-Path $AppDir "ffmpeg.exe"
@@ -65,7 +65,7 @@ $report.gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object {
 })
 
 # 2. Binary presence & Authenticode status
-foreach ($name in @('GhostCutDev.exe','ghostcut-mcp.exe','gc-separate.exe')) {
+foreach ($name in @('GhostCut.exe','ghostcut-mcp.exe','gc-separate.exe')) {
     $p = Join-Path $AppDir $name
     $sig = Get-AuthenticodeSignature -LiteralPath $p
     $report.binaries[$name] = [ordered]@{

@@ -222,7 +222,7 @@ Popup {
                 }
             }
             Note {
-                visible:panel.external && !panel.client.count;text:panel.key==="gemini"?"Import GhostCut-Dev.json in a Gemini client with local MCP support.":"Restart or refresh MCP in "+panel.client.name+" after connecting."
+                visible:panel.external && !panel.client.count;text:panel.key==="gemini"?"Import the GhostCut MCP file in a Gemini client with local MCP support.":"Restart or refresh MCP in "+panel.client.name+" after connecting."
                 horizontalAlignment:Text.AlignLeft
             }
             ScrollView {

@@ -10,14 +10,14 @@ if ($ExpectedVersion -and $productVersion -ne $ExpectedVersion) {
     throw "Release version $ExpectedVersion differs from setup version $productVersion"
 }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GhostCutDev'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'GhostCut Dev.lnk'
-if ((Test-Path $key) -or (Test-Path $shortcut)) { throw 'Runner already has an installed GhostCut Dev' }
+$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'GhostCut.lnk'
+if ((Test-Path $key) -or (Test-Path $shortcut)) { throw 'Runner already has an installed GhostCut' }
 $root = Join-Path $env:TEMP "GhostCut 安装 test $([guid]::NewGuid())"
-$target = Join-Path $root 'Dev App'
+$target = Join-Path $root 'GhostCut App'
 $occupied = Join-Path $root 'Media'
 $sample = Join-Path $occupied 'sample.txt'
 $owned = Join-Path $target 'qml\user-export.txt'
-$exe = Join-Path $target 'GhostCutDev.exe'
+$exe = Join-Path $target 'GhostCut.exe'
 $uninstaller = Join-Path $target 'Uninstall.exe'
 
 function Invoke-TestSetup([string]$Arguments, [bool]$ShouldSucceed) {
@@ -64,7 +64,7 @@ foreach ($file in @('ghostcut-mcp.exe','gc-separate.exe','BandIt-v2.onnx','onnxr
 }
 if ((Get-FileHash "$target/speech.bin").Hash -ne '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898') { throw 'Installed speech model is damaged' }
 $entry = Get-ItemProperty $key
-if ($entry.DisplayVersion -ne $productVersion) {
+if ($entry.DisplayName -ne 'GhostCut' -or $entry.DisplayVersion -ne $productVersion) {
     throw 'Installed and installer versions differ'
 }
 if ($entry.InstallLocation -ne $target -or $entry.EstimatedSize -le 0 -or

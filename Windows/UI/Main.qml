@@ -9,7 +9,7 @@ import QtQuick.Window
 
 ApplicationWindow {
     id: root
-    title: (tab.name||"Untitled")+" — GhostCut Dev"
+    title: (tab.name||"Untitled")+" — GhostCut"
     readonly property var uiTheme:Mac.palettes[workspace.theme==="auto"?(Qt.styleHints.colorScheme===Qt.Light?"light":"dark"):workspace.theme]||Mac.palettes.dark
     visible: true
     width: 1380; height: 860
@@ -352,7 +352,7 @@ ApplicationWindow {
     }
     function restoreTimeline(){timeline.restoreView(workspace.view())}
     Dialog {
-        id:warning;anchors.centerIn:Overlay.overlay;modal:true;width:420;title:"GhostCut Dev"
+        id:warning;anchors.centerIn:Overlay.overlay;modal:true;width:420;title:"GhostCut"
         property string message
         contentItem:Label {text:warning.message;wrapMode:Text.Wrap;padding:14}
         standardButtons:Dialog.Ok
@@ -393,7 +393,7 @@ ApplicationWindow {
         contentItem:ColumnLayout {
             spacing:10
             Label {
-                text:"GhostCut Windows Dev";font.pixelSize:17;font.bold:true;color:uiTheme.text
+                text:"GhostCut";font.pixelSize:17;font.bold:true;color:uiTheme.text
                 Layout.alignment:Qt.AlignHCenter
             }
             Label {

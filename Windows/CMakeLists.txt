@@ -37,6 +37,7 @@ if(GC_ACCEPTANCE AND (NOT BUILD_TESTING OR NOT GC_AUDIO_READY OR NOT GC_VISION_R
     message(FATAL_ERROR "Acceptance needs BUILD_TESTING, BandIt + vision models + ONNX Runtime and SPEECH_FIXTURE")
 endif()
 qt_add_executable(GhostCutDev WIN32 App/main.cpp App/FrameView.h)
+set_target_properties(GhostCutDev PROPERTIES OUTPUT_NAME GhostCut)
 add_dependencies(GhostCutDev ghostcut-mcp)
 if(WIN32)
     target_sources(GhostCutDev PRIVATE App/icon.rc)

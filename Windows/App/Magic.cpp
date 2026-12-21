@@ -182,7 +182,7 @@ QString Magic::path(QString client) const {
 QString Magic::setup(QString client,bool enable) {
     if (!supported(client)) return "Unknown client.";
     auto h=live->agents();
-    if (prefsFile().isEmpty()) return "Open the primary GhostCut Dev window first.";
+    if (prefsFile().isEmpty()) return "Open the primary GhostCut window first.";
     QSettings prefs(prefsFile(),QSettings::IniFormat);
     if (enable) {
         bool active=h->servers.contains(client);

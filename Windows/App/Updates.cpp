@@ -258,7 +258,7 @@ void Updates::applyResult(const QByteArray& data, bool userInitiated, bool allow
             latestVersion.clear();
             latestUrl.clear();
             latestNotes.clear();
-            note = QStringLiteral("GhostCut Dev %1 is up to date.").arg(currentVersion());
+            note = QStringLiteral("GhostCut %1 is up to date.").arg(currentVersion());
             emit changed();
             return;
         }
@@ -289,7 +289,7 @@ void Updates::applyResult(const QByteArray& data, bool userInitiated, bool allow
     latestVersion.clear();
     latestUrl.clear();
     latestNotes.clear();
-    note = QStringLiteral("GhostCut Dev %1 is up to date.").arg(currentVersion());
+    note = QStringLiteral("GhostCut %1 is up to date.").arg(currentVersion());
     emit changed();
 }
 
@@ -317,7 +317,7 @@ void Updates::fetchUrl(const QUrl& url, bool userInitiated, bool allowFallback) 
                 latestVersion.clear();
                 latestUrl.clear();
                 latestNotes.clear();
-                note = QStringLiteral("GhostCut Dev %1 is up to date.").arg(currentVersion());
+                note = QStringLiteral("GhostCut %1 is up to date.").arg(currentVersion());
                 emit changed();
                 return;
             }

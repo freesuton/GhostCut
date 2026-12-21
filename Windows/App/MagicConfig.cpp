@@ -19,7 +19,10 @@
 #include <QRegularExpression>
 
 QString magic::configPath(QString key,QString home,QString roaming,QString folder) {
-    if (key=="gemini") return folder+"/GhostCut-Dev.json";
+    if (key=="gemini") {
+        const auto legacy=folder+"/GhostCut-Dev.json";
+        return QFileInfo::exists(legacy) ? legacy : folder+"/GhostCut.json";
+    }
     if (key=="claude" && !roaming.isEmpty()) return roaming+"/Claude/claude_desktop_config.json";
     if (key=="codex") return home+"/.codex/config.toml";
     if (key=="antigravity") return home+"/.gemini/config/mcp_config.json";
@@ -28,7 +31,7 @@ QString magic::configPath(QString key,QString home,QString roaming,QString folde
 }
 
 namespace {
-const QString conflict="Existing client settings conflict with GhostCut Dev. Use manual setup or check the file.";
+const QString conflict="Existing client settings conflict with GhostCut. Use manual setup or check the file.";
 QByteArray stripBom(QByteArray data) {
     if (data.startsWith("\xEF\xBB\xBF")) data.remove(0,3);
     return data;
@@ -90,7 +93,7 @@ QByteArray textPatch(QByteArray data,QString key,QString config,bool install) {
         if (yaml && text.trimmed().isEmpty()) text="[]\n";
         return text.replace("\n",nl).toUtf8();
     }
-    // Recover cleanly when GhostCut Dev moved directories or upgraded its own managed block with the same endpoint token.
+    // Recover cleanly when GhostCut moved directories or upgraded its own managed block with the same endpoint token.
     if (!token.isEmpty() && text.contains(token)) {
         auto lines=text.split('\n');
         const bool hadTrailingNewline=!lines.isEmpty() && lines.last().isEmpty();

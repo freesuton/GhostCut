@@ -102,8 +102,8 @@ QString AgentHub::listen(QString key,QString endpoint) {
 }
 QString AgentHub::enable(QString key) {
     if (servers.contains(key)) return {};
-    if (folder.isEmpty() || !QDir().mkpath(folder)) return "Open the primary GhostCut Dev window first.";
-    if (!QFileInfo::exists(bridge())) return "Missing ghostcut-mcp next to GhostCut Dev.";
+    if (folder.isEmpty() || !QDir().mkpath(folder)) return "Open the primary GhostCut window first.";
+    if (!QFileInfo::exists(bridge())) return "Missing ghostcut-mcp next to GhostCut.";
     if (std::none_of(providers.begin(),providers.end(),[&](auto p){return p.key==key;})) return "Unknown client.";
     auto token=QUuid::createUuid().toString(QUuid::WithoutBraces);
     auto error=listen(key,"ghostcut-dev-"+QString(token).remove('-'));

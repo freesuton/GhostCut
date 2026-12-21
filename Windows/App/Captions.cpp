@@ -103,7 +103,7 @@ void Editor::nextSpeech() {
 #endif
     QString model=bin+"speech.bin";
     if (!QFile::exists(engine) || !QFile::exists(model)) {
-        speechFailed("Local speech files are missing. Reinstall GhostCut Dev to enable captions.");return;
+        speechFailed("Local speech files are missing. Reinstall GhostCut to enable captions.");return;
     }
 #ifdef Q_OS_WIN
     // Some CLI builds only accept narrow argv. Keep every CLI argument ASCII

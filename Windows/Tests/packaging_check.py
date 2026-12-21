@@ -19,10 +19,10 @@ mac_versions = set(re.findall(r"^\s*MARKETING_VERSION\s*=\s*([^;]+);", xcode, re
 assert mac_versions == {version}, f"Windows {version} must match the Mac marketing version(s) {mac_versions}"
 
 readme = (windows / "README.md").read_text(encoding="utf-8")
-assert readme.startswith(f"# GhostCut Windows Dev {version}\n"), f"README heading out of sync with CMake version {version}"
+assert readme.startswith(f"# GhostCut Windows {version}\n"), f"README heading out of sync with CMake version {version}"
 
 mcp_doc = (windows / "MCP_COVERAGE.md").read_text(encoding="utf-8")
-assert mcp_doc.startswith(f"# Windows Dev {version} "), f"MCP_COVERAGE heading out of sync with CMake version {version}"
+assert mcp_doc.startswith(f"# GhostCut Windows {version} "), f"MCP_COVERAGE heading out of sync with CMake version {version}"
 
 build_ps1 = (windows / "Packaging/build.ps1").read_text(encoding="utf-8")
 setup_nsi = (windows / "Packaging/Setup.nsi").read_text(encoding="utf-8")
@@ -43,14 +43,14 @@ assert "--smoke" in installer_ps1 and "ExpectedVersion" in installer_ps1
 # Runtime binary audit and optional Authenticode signing hooks must cover all 3 first-party executables + installer.
 assert "windows_runtime.py" in build_ps1
 assert "function Invoke-CodeSign" in build_ps1
-for target in ("GhostCutDev.exe", "ghostcut-mcp.exe", "gc-separate.exe"):
+for target in ("GhostCut.exe", "ghostcut-mcp.exe", "gc-separate.exe"):
     assert target in build_ps1, f"Missing {target} in build.ps1"
 assert "Invoke-CodeSign $installer" in build_ps1
 assert "Get-AuthenticodeSignature" in build_ps1
 
 # Every staged binary, model, and license checked by installer.ps1 must be staged by build.ps1.
 required_assets = [
-    "GhostCutDev.exe",
+    "GhostCut.exe",
     "ghostcut-mcp.exe",
     "gc-separate.exe",
     "BandIt-v2.onnx",
@@ -72,7 +72,7 @@ required_assets = [
 for asset in required_assets:
     stem = asset.split("/")[-1]
     assert stem in build_ps1, f"build.ps1 does not stage {asset}"
-    if asset != "GhostCutDev.exe":
+    if asset != "GhostCut.exe":
         assert asset in installer_ps1, f"installer.ps1 does not verify {asset}"
 
 # NSIS installer safety invariants: 64-bit guard, no recursive RMDir on $INSTDIR, file-in-use checks, extensions, ARP metadata.
@@ -105,13 +105,13 @@ spec = importlib.util.spec_from_file_location("update_appcast", windows / "Packa
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 with tempfile.TemporaryDirectory() as tmp:
-    fake_exe = Path(tmp) / "GhostCut-Dev-0.8.0-x64-Setup.exe"
+    fake_exe = Path(tmp) / "GhostCut-0.8.0-x64-Setup.exe"
     fake_exe.write_bytes(b"MZ" + b"\x00" * 1024)
     out_xml = Path(tmp) / "windows-appcast.xml"
     assert mod.main([
         "--version", version,
         "--installer", str(fake_exe),
-        "--url", f"https://github.com/freesuton/GhostCut/releases/download/win-v{version}/GhostCut-Dev-{version}-x64-Setup.exe",
+        "--url", f"https://github.com/freesuton/GhostCut/releases/download/win-v{version}/GhostCut-{version}-x64-Setup.exe",
         "--link", f"https://github.com/freesuton/GhostCut/releases/tag/win-v{version}",
         "--notes", "Line one\nLine two",
         "--output", str(out_xml),

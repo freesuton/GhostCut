@@ -3,9 +3,9 @@ Unicode true
 !include "FileFunc.nsh"
 !include "x64.nsh"
 
-!define APP "GhostCut Dev"
+!define APP "GhostCut"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\GhostCutDev"
-!define EXE "GhostCutDev.exe"
+!define EXE "GhostCut.exe"
 Name "${APP}"
 OutFile "${OUTPUT}"
 RequestExecutionLevel user
@@ -15,7 +15,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 16
 VIProductVersion "${GC_VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
-VIAddVersionKey "FileDescription" "GhostCut Dev x64 Setup"
+VIAddVersionKey "FileDescription" "GhostCut x64 Setup"
 VIAddVersionKey "ProductVersion" "${GC_VERSION}"
 VIAddVersionKey "FileVersion" "${GC_VERSION}.0"
 VIAddVersionKey "LegalCopyright" "GhostCut contributors"
@@ -42,20 +42,20 @@ VIAddVersionKey "LegalCopyright" "GhostCut contributors"
 Var PreviousDir
 LangString DesktopOption ${LANG_ENGLISH} "Create desktop shortcut"
 LangString DesktopOption ${LANG_SIMPCHINESE} "创建桌面快捷方式"
-LangString Need64 ${LANG_ENGLISH} "GhostCut Dev requires 64-bit Windows."
-LangString Need64 ${LANG_SIMPCHINESE} "GhostCut Dev 需要 64 位 Windows。"
-LangString Occupied ${LANG_ENGLISH} "Choose a new or empty folder dedicated to GhostCut Dev."
-LangString Occupied ${LANG_SIMPCHINESE} "请选择一个新的或空的 GhostCut Dev 专用文件夹。"
-LangString MoveFirst ${LANG_ENGLISH} "GhostCut Dev is already installed in $PreviousDir.$\r$\nUse that folder to update, or uninstall the current copy before changing drives or folders."
-LangString MoveFirst ${LANG_SIMPCHINESE} "检测到已安装的 GhostCut Dev 位于 $PreviousDir。$\r$\n使用原目录可以更新。若要换盘或更换目录，请先卸载旧版。"
+LangString Need64 ${LANG_ENGLISH} "GhostCut requires 64-bit Windows."
+LangString Need64 ${LANG_SIMPCHINESE} "GhostCut 需要 64 位 Windows。"
+LangString Occupied ${LANG_ENGLISH} "Choose a new or empty folder dedicated to GhostCut."
+LangString Occupied ${LANG_SIMPCHINESE} "请选择一个新的或空的 GhostCut 专用文件夹。"
+LangString MoveFirst ${LANG_ENGLISH} "GhostCut is already installed in $PreviousDir.$\r$\nUse that folder to update, or uninstall the current copy before changing drives or folders."
+LangString MoveFirst ${LANG_SIMPCHINESE} "检测到已安装的 GhostCut 位于 $PreviousDir。$\r$\n使用原目录可以更新。若要换盘或更换目录，请先卸载旧版。"
 LangString NotWritable ${LANG_ENGLISH} "Cannot write to this folder. Choose a folder your account can write to."
 LangString NotWritable ${LANG_SIMPCHINESE} "无法写入此文件夹。请选择当前用户有写入权限的目录。"
-LangString InUse ${LANG_ENGLISH} "Close GhostCut Dev and finish any active exports, then try again."
-LangString InUse ${LANG_SIMPCHINESE} "请等待导出完成并退出 GhostCut Dev，然后重试。"
-LangString BadRegistration ${LANG_ENGLISH} "This uninstaller does not match the registered GhostCut Dev installation."
-LangString BadRegistration ${LANG_SIMPCHINESE} "此卸载程序与已登记的 GhostCut Dev 安装目录不一致。"
-LangString Incomplete ${LANG_ENGLISH} "Some program files are in use or inaccessible. Close GhostCut Dev and retry the uninstall."
-LangString Incomplete ${LANG_SIMPCHINESE} "部分程序文件被占用或无法访问，请关闭 GhostCut Dev 后重新卸载。"
+LangString InUse ${LANG_ENGLISH} "Close GhostCut and finish any active exports, then try again."
+LangString InUse ${LANG_SIMPCHINESE} "请等待导出完成并退出 GhostCut，然后重试。"
+LangString BadRegistration ${LANG_ENGLISH} "This uninstaller does not match the registered GhostCut installation."
+LangString BadRegistration ${LANG_SIMPCHINESE} "此卸载程序与已登记的 GhostCut 安装目录不一致。"
+LangString Incomplete ${LANG_ENGLISH} "Some program files are in use or inaccessible. Close GhostCut and retry the uninstall."
+LangString Incomplete ${LANG_SIMPCHINESE} "部分程序文件被占用或无法访问，请关闭 GhostCut 后重新卸载。"
 
 Function .onInit
     ${IfNot} ${RunningX64}
@@ -94,6 +94,7 @@ Function CheckDestination
             SetErrorLevel 2
             Abort
         ${EndIf}
+        !insertmacro CheckIdle "GhostCutDev.exe"
         !insertmacro CheckIdle "${EXE}"
         !insertmacro CheckIdle "ffmpeg.exe"
         !insertmacro CheckIdle "whisper-cli.exe"
@@ -130,6 +131,17 @@ Section "${APP}" Main
     Call CheckDestination
     SetOutPath "$INSTDIR"
     File /r "${STAGE}\*.*"
+    ; Update the previous build in place without changing its profile or file associations.
+    ReadRegStr $0 HKCU "${ARP}" "DisplayIcon"
+    ${If} $0 == "$INSTDIR\GhostCutDev.exe"
+        Delete "$INSTDIR\GhostCutDev.exe"
+        Delete "$SMPROGRAMS\GhostCut Dev.lnk"
+        ReadRegDWORD $1 HKCU "${ARP}" "DesktopShortcut"
+        ${If} $1 == 1
+            Delete "$DESKTOP\GhostCut Dev.lnk"
+            Call AddDesktopShortcut
+        ${EndIf}
+    ${EndIf}
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${ARP}" "DisplayName" "${APP}"

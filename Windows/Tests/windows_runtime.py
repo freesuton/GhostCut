@@ -7,7 +7,7 @@ import struct
 def check(directory):
     home = Path.home()
     paths = {str(home), home.as_posix(), str(home).replace("\\", "\\\\")}
-    for name in ("GhostCutDev.exe", "gc-separate.exe", "ghostcut-mcp.exe",
+    for name in ("GhostCut.exe", "gc-separate.exe", "ghostcut-mcp.exe",
                  "onnxruntime.dll", "onnxruntime_providers_shared.dll"):
         data = (directory / name).read_bytes()
         if not data.startswith(b"MZ") or len(data) < 64:

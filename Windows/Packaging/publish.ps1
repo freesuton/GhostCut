@@ -1,5 +1,5 @@
 # Explicit publisher for GhostCut Windows releases (counterpart to Mac scripts/publish.sh).
-# Publishes a signed GhostCut-Dev-<version>-x64-Setup.exe + .sha256 to GitHub Releases and updates windows-appcast.xml.
+# Publishes a signed GhostCut-<version>-x64-Setup.exe + .sha256 to GitHub Releases and updates windows-appcast.xml.
 # Requires `gh` signed in with write access to freesuton/GhostCut.
 param(
     [Parameter(Mandatory)][string]$Installer,

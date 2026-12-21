@@ -1,4 +1,4 @@
-GhostCut Windows Dev · local preview build
+GhostCut for Windows
 Project license and attribution: see LICENSE.txt.
 
 This application uses the dynamically linked Qt 6.8.3 libraries under LGPL v3.
@@ -28,5 +28,4 @@ https://huggingface.co/Xenova/clip-vit-base-patch32 and YuNet from
 https://huggingface.co/opencv/face_detection_yunet. See Licenses/CLIP.txt
 and Licenses/YuNet.txt.
 
-This developer package is intended for private testing. Review dependency
-notices and prepare corresponding sources before public distribution.
+Review dependency notices and prepare corresponding sources before public distribution.

@@ -18,7 +18,9 @@
 int main(int argc, char** argv) {
     QGuiApplication app(argc,argv);
     QCoreApplication::setOrganizationName("GhostCut");
+    // Keep the original Qt storage identifier for existing settings and MCP sessions.
     QCoreApplication::setApplicationName("GhostCut Windows Dev");
+    QGuiApplication::setApplicationDisplayName("GhostCut");
     QCoreApplication::setApplicationVersion(GHOSTCUT_VERSION);
     QGuiApplication::setWindowIcon(QIcon(":/UI/icon.png"));
     QQuickStyle::setStyle("Basic");

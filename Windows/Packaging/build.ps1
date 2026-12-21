@@ -68,7 +68,7 @@ $version = (Get-Content "$build/obj/version.txt" -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid application version' }
 if (Test-Path $stage) { $stage = "$build/package-$([guid]::NewGuid())" }
 New-Item -ItemType Directory -Path $stage | Out-Null
-foreach ($file in @('GhostCutDev.exe','ghostcut-mcp.exe','gc-separate.exe','BandIt-v2.onnx',
+foreach ($file in @('GhostCut.exe','ghostcut-mcp.exe','gc-separate.exe','BandIt-v2.onnx',
                     'onnxruntime.dll','onnxruntime_providers_shared.dll','ffmpeg.exe','ffprobe.exe')) {
     Copy-Item -LiteralPath "$build/obj/$file" -Destination "$stage/"
 }
@@ -86,9 +86,9 @@ Copy-Item "$PSScriptRoot/NOTICE.txt","$PSScriptRoot/LGPL.txt" "$stage/"
 $crt = Get-ChildItem "$env:VCToolsRedistDir/x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
 if (!$crt) { throw 'Missing MSVC x64 runtime DLLs' }
 Copy-Item "$($crt.FullName)/*.dll" "$stage/"
-windeployqt.exe --release --no-translations --no-compiler-runtime --qmldir "$root/Windows/UI" "$stage/GhostCutDev.exe"
+windeployqt.exe --release --no-translations --no-compiler-runtime --qmldir "$root/Windows/UI" "$stage/GhostCut.exe"
 Assert-NativeSuccess
-foreach ($exe in @('GhostCutDev.exe','ghostcut-mcp.exe','gc-separate.exe')) {
+foreach ($exe in @('GhostCut.exe','ghostcut-mcp.exe','gc-separate.exe')) {
     Invoke-CodeSign "$stage/$exe"
 }
 # Launch the staged bundle without the local Qt SDK or a system FFmpeg.
@@ -97,14 +97,14 @@ try {
     $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
     $env:QT_QPA_PLATFORM = 'offscreen'
     $env:QT_QUICK_BACKEND = 'software'
-    $process = Start-Process "$stage/GhostCutDev.exe" -ArgumentList '--smoke' -PassThru -Wait
+    $process = Start-Process "$stage/GhostCut.exe" -ArgumentList '--smoke' -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Packaged UI smoke test failed" }
 } finally {
     $env:Path = $oldPath
 }
 python "$PSScriptRoot/manifest.py" "$stage" "$build/uninstall.nsh"
 Assert-NativeSuccess
-$installer = "$build/GhostCut-Dev-$version-x64-Setup.exe"
+$installer = "$build/GhostCut-$version-x64-Setup.exe"
 & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V3 "/DGC_VERSION=$version" "/DSTAGE=$stage" "/DOUTPUT=$installer" "/DUNINSTALL_FILES=$build/uninstall.nsh" "$PSScriptRoot/Setup.nsi"
 Assert-NativeSuccess
 Invoke-CodeSign $installer

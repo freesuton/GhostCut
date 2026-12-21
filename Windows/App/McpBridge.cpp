@@ -26,7 +26,7 @@ int main(int argc,char** argv) {
         if (!connected) socket.abort();
     }
     if (!connected) {
-        fprintf(stderr,"Open GhostCut Dev and enable this connection in Magic.\n");
+        fprintf(stderr,"Open GhostCut and enable this connection in Magic.\n");
         return 1;
     }
     QByteArray line;

@@ -241,13 +241,13 @@ Dialog {
                 delegate:Rectangle {
                     id:agentRow;required property var modelData
                     readonly property string note:agentRow.modelData.count>0?("Connected ("+agentRow.modelData.count+" active)"):
-                        agentRow.modelData.enabled?(agentRow.modelData.key==="gemini"?"Import GhostCut-Dev.json in Gemini · "+workspace.magic.path(agentRow.modelData.key):
+                        agentRow.modelData.enabled?(agentRow.modelData.key==="gemini"?"Import the MCP file in Gemini · "+workspace.magic.path(agentRow.modelData.key):
                             "Configured · "+workspace.magic.path(agentRow.modelData.key)):
-                        ({claude:"Adds GhostCut Dev to Claude Desktop and uses Claude Code for Magic drafts.",
-                          codex:"Adds GhostCut Dev to Codex (~/.codex/config.toml) for ChatGPT and Magic drafts.",
-                          gemini:"Creates GhostCut-Dev.json to import in Gemini Local MCP.",
-                          antigravity:"Adds GhostCut Dev to Antigravity (~/.gemini/config/mcp_config.json).",
-                          deepseek:"Adds GhostCut Dev to DeepSeek Harness desktop profile."})[agentRow.modelData.key]||"Not connected"
+                        ({claude:"Adds GhostCut to Claude Desktop and uses Claude Code for Magic drafts.",
+                          codex:"Adds GhostCut to Codex (~/.codex/config.toml) for ChatGPT and Magic drafts.",
+                          gemini:"Creates an MCP file to import in Gemini Local MCP.",
+                          antigravity:"Adds GhostCut to Antigravity (~/.gemini/config/mcp_config.json).",
+                          deepseek:"Adds GhostCut to DeepSeek Harness desktop profile."})[agentRow.modelData.key]||"Not connected"
                     width:ListView.view.width-10;height:72;radius:8;color:uiTheme.field;border.color:uiTheme.outline
                     RowLayout {
                         anchors.fill:parent;anchors.margins:12;spacing:8
@@ -265,7 +265,7 @@ Dialog {
                         }
                         Tool {
                             visible:agentRow.modelData.enabled && agentRow.modelData.key==="gemini";flatStyle:true;text:"Show File"
-                            onClicked:settings.magicMessage=workspace.magic.showFile("gemini")||"Opened GhostCut-Dev.json folder."
+                            onClicked:settings.magicMessage=workspace.magic.showFile("gemini")||"Opened the Gemini MCP folder."
                         }
                         Tool {
                             visible:agentRow.modelData.enabled;flatStyle:true;text:"Copy"
@@ -316,7 +316,7 @@ Dialog {
                     Caption {text:"Software Update";font.weight:Font.DemiBold}
                     RowLayout {
                         Caption {text:"Installed version";color:uiTheme.textDim;Layout.fillWidth:true}
-                        Caption {objectName:"installedVersionLabel";text:"GhostCut Windows Dev "+workspace.updates.currentVersion}
+                        Caption {objectName:"installedVersionLabel";text:"GhostCut "+workspace.updates.currentVersion}
                     }
                     RowLayout {
                         Caption {text:"Last checked";color:uiTheme.textDim;Layout.fillWidth:true}

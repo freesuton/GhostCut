@@ -1,8 +1,8 @@
-# GhostCut Windows Dev 1.4.0
+# GhostCut Windows 1.4.0
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
-GhostCut targets Windows 11 x64. The Windows application currently installs as GhostCut Dev.
+GhostCut targets Windows 11 x64.
 
 **Updating from 0.2.x** — export any work still open in that version before closing it. That version kept edits in memory. For the first test in 0.7.5, use a copy of your project and its media directory. Auto-save is enabled by default and can update an opened project in place.
 
@@ -103,8 +103,8 @@ MCP `analyze_media` exposes `visual.samples`. Call `search_media` with `shows` f
 
 ## Magic and MCP
 
-1. Build `GhostCutDev` with `ghostcut-mcp.exe` beside it. Open **Magic** beside Export. Each of the five client profiles has a separate local endpoint. Only connect trusted clients. Outside drafts, connected clients can edit the active project. A client may send project information to its model provider.
-2. **Connect** enables a profile and adds a GhostCut Dev entry to the selected client's settings. For Gemini, GhostCut creates `GhostCut-Dev.json` for manual import in a compatible client. Use **Show File** to locate it. For automatic configuration the original file is backed up once before the first change. A conflicting entry is left untouched. **Manual setup** enables the local endpoint and lets you save a separate file. Refresh or restart the client after changes.
+1. Build `GhostCut.exe` with `ghostcut-mcp.exe` beside it. Open **Magic** beside Export. Each of the five client profiles has a separate local endpoint. Only connect trusted clients. Outside drafts, connected clients can edit the active project. A client may send project information to its model provider.
+2. **Connect** enables a profile and adds a GhostCut entry to the selected client's settings. For Gemini, GhostCut creates `GhostCut.json` for manual import in a compatible client. Use **Show File** to locate it. For automatic configuration the original file is backed up once before the first change. A conflicting entry is left untouched. **Manual setup** enables the local endpoint and lets you save a separate file. Refresh or restart the client after changes.
 3. For **Claude** and **ChatGPT**, sign in using Claude Code or Codex on the PC. Choose the installed runner if necessary. Pick a model and effort or use the client defaults. **Make it** runs the request through a temporary draft bridge. The Windows panel lists five clients. Old preferences pointing to the removed Local tab fall back to Claude.
 4. **Gemini**, **Antigravity** and **DeepSeek Harness** have an **Open** button. Select an installed application or Start menu shortcut if detection fails. Opening without a request launches the client. Type a request and choose **Start draft** to route that profile's tools to a draft. Check the MCP connection indicator and use **Copy request** or **Reopen** to retry. Antigravity tries its registered prompt link unless you explicitly selected an executable. Otherwise paste the copied request in the client, review it and send. Opening a client does not prove it supports or has connected to the local MCP server.
 5. Use `@selected`, `@playhead`, `@range` or a media name. Return submits and Shift+Return inserts a newline. Like Mac, each project stores the last 20 distinct nonempty requests in its project file. Do not include secrets in requests. Clipboard handoff places the request and editing context on the system clipboard.
@@ -166,9 +166,9 @@ Playback and export use the same FFmpeg graph. Interactive dragging uses individ
 
 ## Install and uninstall
 
-The English and Simplified Chinese wizard lets you choose a new or empty folder writable by your account. The default is `%LOCALAPPDATA%\Programs\GhostCut Dev`. The finish page offers a desktop shortcut and launch. The Start menu shortcut is installed automatically.
+The English and Simplified Chinese wizard lets you choose a new or empty folder writable by your account. The default is `%LOCALAPPDATA%\Programs\GhostCut`. The finish page offers a desktop shortcut and launch. The Start menu shortcut is installed automatically.
 
-Exit the editor and finish any exports before updating or removing it. Run setup again to update in place. To move the installation, uninstall first via Settings → Apps → Installed apps → GhostCut Dev → Uninstall, then choose the new folder during setup. The first 0.2 installer also has an Uninstall.exe in the default directory. Uninstallation removes the packaged files and registered shortcuts. Other files and non-empty folders remain.
+Exit the editor and finish any exports before updating or removing it. Run setup again to update in place. To move the installation, uninstall first via Settings → Apps → Installed apps → GhostCut → Uninstall, then choose the new folder during setup. The first 0.2 installer also has an Uninstall.exe in the default directory. Uninstallation removes the packaged files and registered shortcuts. Other files and non-empty folders remain.
 
 On a clean disposable Windows test machine, run `Windows/Tests/installer.ps1 -Installer path-to-setup.exe` from PowerShell 7 to check silent installation in a Unicode path, refusal of occupied destinations, file locking, upgrade, registration, and removal.
 
