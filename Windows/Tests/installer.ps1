@@ -1,7 +1,14 @@
 ﻿# Exercise HKCU registration only on a clean, disposable Windows runner.
-param([Parameter(Mandatory)][string]$Installer)
+param(
+    [Parameter(Mandatory)][string]$Installer,
+    [string]$ExpectedVersion
+)
 $ErrorActionPreference = 'Stop'
-$Installer = (Resolve-Path $Installer).Path
+$Installer = (Resolve-Path -LiteralPath $Installer).Path
+$productVersion = (Get-Item -LiteralPath $Installer).VersionInfo.ProductVersion
+if ($ExpectedVersion -and $productVersion -ne $ExpectedVersion) {
+    throw "Release version $ExpectedVersion differs from setup version $productVersion"
+}
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GhostCutDev'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'GhostCut Dev.lnk'
 if ((Test-Path $key) -or (Test-Path $shortcut)) { throw 'Runner already has an installed GhostCut Dev' }
@@ -20,6 +27,26 @@ function Invoke-TestSetup([string]$Arguments, [bool]$ShouldSucceed) {
     }
 }
 
+function Test-InstalledApp {
+    # Do not let SDKs or media tools on the runner hide a missing dependency.
+    $oldPath = $env:PATH
+    $oldBackend = $env:QT_QUICK_BACKEND
+    try {
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+        $env:QT_QUICK_BACKEND = 'software'
+        $process = Start-Process -FilePath $exe -ArgumentList '--smoke' -WorkingDirectory $target -PassThru
+        if (!$process.WaitForExit(60000)) {
+            $process.Kill()
+            throw 'Installed application did not complete its startup check'
+        }
+        if ($process.ExitCode -ne 0) { throw "Installed application startup failed with exit code $($process.ExitCode)" }
+    } finally {
+        $env:PATH = $oldPath
+        $env:QT_QUICK_BACKEND = $oldBackend
+    }
+}
+
+Write-Host 'Checking non-empty folder protection and custom installation path'
 New-Item -ItemType Directory -Path $occupied -Force | Out-Null
 Set-Content -LiteralPath $sample -Value 'keep'
 # NSIS requires the unquoted /D argument last, even when the path contains spaces.
@@ -37,7 +64,7 @@ foreach ($file in @('ghostcut-mcp.exe','gc-separate.exe','BandIt-v2.onnx','onnxr
 }
 if ((Get-FileHash "$target/speech.bin").Hash -ne '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898') { throw 'Installed speech model is damaged' }
 $entry = Get-ItemProperty $key
-if ($entry.DisplayVersion -ne (Get-Item $Installer).VersionInfo.ProductVersion) {
+if ($entry.DisplayVersion -ne $productVersion) {
     throw 'Installed and installer versions differ'
 }
 if ($entry.InstallLocation -ne $target -or $entry.EstimatedSize -le 0 -or
@@ -51,6 +78,8 @@ foreach ($extension in 'ghostcut','room','cutplay') {
     $formats = Get-Item "HKCU:\Software\Classes\.$extension\OpenWithProgids"
     if ($formats.GetValueNames() -notcontains 'GhostCutDev.Project') { throw "Missing $extension registration" }
 }
+Write-Host "Checking installed GhostCut $productVersion startup and file locks"
+Test-InstalledApp
 Set-Content $owned 'keep'
 foreach ($binary in @($exe, "$target/ghostcut-mcp.exe", "$target/gc-separate.exe")) {
     $lock = [IO.File]::Open($binary, 'Open', 'Read', 'Read')
@@ -62,10 +91,13 @@ $createdProfileDir = !(Test-Path $profileDir)
 New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
 Set-Content -LiteralPath $profileMarker -Value 'preserve-user-settings'
 try {
+    Write-Host 'Checking reinstall over the existing installation'
     Invoke-TestSetup '/S' $true
     if ((Get-ItemProperty $key).InstallLocation -ne $target) { throw 'Upgrade lost custom path' }
     if ((Get-Content -LiteralPath $profileMarker) -ne 'preserve-user-settings') { throw 'Upgrade touched user profile data' }
 
+    Test-InstalledApp
+    Write-Host 'Checking removal of packaged files and preservation of user data'
     $uninstall = Start-Process $uninstaller -ArgumentList '/S' -PassThru -Wait
     if ($uninstall.ExitCode -ne 0 -or (Test-Path $key) -or (Test-Path $shortcut) -or
         (Test-Path $exe) -or (Test-Path $uninstaller) -or (Get-Content $owned) -ne 'keep') {
