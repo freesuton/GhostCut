@@ -1,75 +1,39 @@
-name: GhostCut Windows Dev
+name: Verify Windows installer
+run-name: Verify Windows installer for ${{ inputs.release_tag || github.event.release.tag_name }}
 on:
   workflow_dispatch:
     inputs:
-      package:
-        description: Build a private installer and test install, upgrade and uninstall
-        type: boolean
-        default: false
       release_tag:
-        description: Optional GitHub Release tag (e.g. v1.4.0) to attach the packaged Windows installer
+        description: Release tag (e.g. v1.4.0)
+        required: true
         type: string
-        default: ''
+      sha256:
+        description: Optional SHA-256 from the local installer
+        type: string
+  release:
+    types: [published]
 permissions:
-  contents: write
+  contents: read
 jobs:
   windows:
+    if: github.event_name == 'workflow_dispatch' || contains(join(github.event.release.assets.*.name, ','), '-x64-Setup.exe')
     runs-on: windows-2022
-    timeout-minutes: 100
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x64
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          arch: win64_msvc2022_64
-          modules: qtmultimedia
-      # Must run after install-qt-action, which internally sets up Python 3.15 and overrides PATH.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install model export dependencies
-        run: |
-          python --version
-          python -m pip install torch==2.15.0 onnx==1.23.2 onnxruntime==1.32.0 numpy==2.5.5
-      - name: Install NSIS
-        if: inputs.package
-        run: choco install nsis --no-progress -y
-      - name: Build and run acceptance tests
-        shell: pwsh
-        run: ./Windows/Packaging/build.ps1 -Package:${{ inputs.package && '$true' || '$false' }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Windows-acceptance
-          path: build/windows-msvc/acceptance.xml
-          if-no-files-found: warn
-      - name: Exercise install, upgrade and uninstall in an isolated profile
-        if: inputs.package
-        shell: pwsh
-        timeout-minutes: 12
-        run: |
-          $setup = Get-ChildItem build/windows-msvc/GhostCut-Dev-*-Setup.exe
-          ./Windows/Tests/installer.ps1 -Installer $setup.FullName
-      - uses: actions/upload-artifact@v4
-        if: inputs.package
-        with:
-          name: GhostCut-Windows-Dev-x64
-          path: |
-            build/windows-msvc/GhostCut-Dev-*-Setup.exe
-            build/windows-msvc/GhostCut-Dev-*-Setup.exe.sha256
-          if-no-files-found: error
-      - name: Upload Windows installer to GitHub Release
-        if: inputs.package && inputs.release_tag != ''
-        shell: pwsh
+          persist-credentials: false
+          sparse-checkout: Windows/Tests
+      - name: Download release asset and verify SHA-256
+        id: download
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          $setup = Get-ChildItem build/windows-msvc/GhostCut-Dev-*-Setup.exe | Select-Object -First 1
-          if (!$setup) { throw "No GhostCut-Dev-*-Setup.exe found" }
-          $sha = "$($setup.FullName).sha256"
-          gh release upload "$env:RELEASE_TAG" $setup.FullName $sha --clobber
-
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+        run: python Windows/Tests/release_installer.py
+      - name: Verify installation, startup, in-place update and uninstall
+        shell: pwsh
+        env:
+          INSTALLER: ${{ steps.download.outputs.installer }}
+          VERSION: ${{ steps.download.outputs.version }}
+        run: ./Windows/Tests/installer.ps1 -Installer $env:INSTALLER -ExpectedVersion $env:VERSION
