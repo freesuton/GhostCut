@@ -2,5 +2,13 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>GhostCut Windows</title>
+    <item>
+      <title>Version 1.4.0</title>
+      <pubDate>Mon, 21 Dec 2026 09:53:18 +0000</pubDate>
+      <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.0</link>
+      <changes><![CDATA[AI Smart and Manual stabilization, clip-menu audio separation, and automatic update checks.]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.0/GhostCut-Dev-1.4.0-x64-Setup.exe" length="349540162" sparkle:os="windows" sparkle:sha256="95156de3f919e6cdd38dce9db6df1c08158d375000133d0241ef6b0a8f35cbe8" type="application/octet-stream"/>
+    </item>
   </channel>
 </rss>
