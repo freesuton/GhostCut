@@ -475,9 +475,11 @@ int main(int argc,char** argv) {
 
         QStandardPaths::setTestModeEnabled(true);
         const auto updateHome=base+"/updates-home";
+        // Keep the prompt fixture newer than the installed build after a version bump.
+        const auto nextVersion=QString::number(QStringLiteral(GHOSTCUT_VERSION).section('.',0,0).toInt()+1)+".0.0";
         const auto feedFile=base+"/windows-appcast.xml";
         {
-            QFile f(feedFile); CHECK(f.open(QIODevice::WriteOnly)); f.write(appcastXml);
+            QFile f(feedFile); CHECK(f.open(QIODevice::WriteOnly)); f.write(QByteArray(appcastXml).replace("1.2.0",nextVersion.toUtf8()));
         }
         qputenv("GHOSTCUT_UPDATE_FEED_URL",QUrl::fromLocalFile(feedFile).toString().toUtf8());
         {
@@ -488,13 +490,13 @@ int main(int argc,char** argv) {
             int prompts=0;
             QObject::connect(uw.updates(),&Updates::promptUpdate,[&]{++prompts;});
             uw.updates()->check(false);
-            CHECK(uw.updates()->status()=="available" && uw.updates()->availableVersion()=="1.2.0");
+            CHECK(uw.updates()->status()=="available" && uw.updates()->availableVersion()==nextVersion);
             CHECK(uw.updates()->lastChecked()!="Never");
             CHECK(prompts==1);
             // Skipping a version suppresses future background prompts for that same version,
             // while an explicit user check still prompts and clears the skip.
             uw.updates()->skipAvailable();
-            CHECK(uw.updates()->skippedVersion()=="1.2.0");
+            CHECK(uw.updates()->skippedVersion()==nextVersion);
             uw.updates()->check(false);
             CHECK(prompts==1);
             uw.updates()->check(true);
@@ -504,7 +506,7 @@ int main(int argc,char** argv) {
         {
             // Skipped version persists across restarts; a newer version still prompts in background.
             Workspace uwSkip(updateHome);
-            CHECK(uwSkip.updates()->skippedVersion()=="1.2.0");
+            CHECK(uwSkip.updates()->skippedVersion()==nextVersion);
             int prompts=0;
             QObject::connect(uwSkip.updates(),&Updates::promptUpdate,[&]{++prompts;});
             uwSkip.updates()->check(false);
