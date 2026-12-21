@@ -1,4 +1,5 @@
 """Static verification of Windows packaging, code-signing hooks, installer manifest and version sync."""
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -32,7 +33,12 @@ workflow = (root / ".github/workflows/windows-dev.yml").read_text(encoding="utf-
 # Packaging must remain opt-in by default.
 assert "param([switch]$Package)" in build_ps1
 assert "if (!$Package) { return }" in build_ps1
-assert "default: false" in workflow
+assert "workflow_dispatch:" in workflow and "contents: read" in workflow
+assert "persist-credentials: false" in workflow
+assert "Windows/Tests/release_installer.py" in workflow and "Windows/Tests/installer.ps1" in workflow
+for forbidden in ("contents: write", "build.ps1", "install-qt", "cmake ", "pip install", "gh release upload", "  push:"):
+    assert forbidden not in workflow, f"Unexpected build or publishing step in installer verification: {forbidden}"
+assert "--smoke" in installer_ps1 and "ExpectedVersion" in installer_ps1
 
 # Runtime binary audit and optional Authenticode signing hooks must cover all 3 first-party executables + installer.
 assert "windows_runtime.py" in build_ps1
@@ -125,6 +131,35 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("Expected rejection for CDATA terminator")
     except ValueError:
         pass
+
+# Check asset selection and integrity without downloading or executing an installer.
+import release_installer as installer
+
+with tempfile.TemporaryDirectory() as tmp:
+    local = Path(tmp) / f"GhostCut-{version}-x64-Setup.exe"
+    local.write_bytes(b"MZtest")
+    digest = hashlib.sha256(local.read_bytes()).hexdigest()
+    asset = {"name": local.name, "state": "uploaded", "digest": "sha256:" + digest, "size": local.stat().st_size}
+    dev = dict(asset, name=f"GhostCut-Dev-{version}-x64-Setup.exe")
+    tag = "v" + version
+    for candidate in (asset, dev):
+        release = {"tag_name": tag, "assets": [{"name": "GhostCut.dmg"}, candidate]}
+        assert installer.select_installer(release, tag, digest.upper()) == (version, candidate)
+    assert installer.verify_file(local, asset) == digest
+    for assets, expected in (([], ""), ([dev, asset], ""), ([asset], "0" * 64),
+                             ([dict(asset, state="starter")], ""), ([dict(asset, digest=None)], "")):
+        try:
+            installer.select_installer({"tag_name": tag, "assets": assets}, tag, expected)
+            raise AssertionError("Accepted an incomplete, ambiguous or mismatched release")
+        except ValueError:
+            pass
+    for payload in (b"MZ", b"MZedit"):
+        local.write_bytes(payload)
+        try:
+            installer.verify_file(local, asset)
+            raise AssertionError("Accepted a truncated or changed installer")
+        except ValueError:
+            pass
 
 # Verify Phase 8 release & acceptance tooling presence.
 assert (windows / "Packaging/publish.ps1").is_file()

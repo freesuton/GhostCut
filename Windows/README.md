@@ -2,13 +2,22 @@
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 
-Phase 7 targets Windows 11 x64. This milestone covers development builds and tests. The existing 0.4.5 installer predates these changes.
+GhostCut targets Windows 11 x64. The Windows application currently installs as GhostCut Dev.
 
 **Updating from 0.2.x** — export any work still open in that version before closing it. That version kept edits in memory. For the first test in 0.7.5, use a copy of your project and its media directory. Auto-save is enabled by default and can update an opened project in place.
 
+## Verify a locally built Windows installer
+
+Upload a single `GhostCut-<version>-x64-Setup.exe` or `GhostCut-Dev-<version>-x64-Setup.exe` to the GitHub Release. Use a matching version tag such as `v1.4.0`. The workflow also accepts `win-v1.4.0`.
+
+- Publishing a Release with the Windows asset attached triggers **Verify Windows installer**. Ordinary pushes do not start a run.
+- If you attach or replace the installer after publication, open **Actions → Verify Windows installer → Run workflow** on `main`. Supply the tag and optionally the local SHA-256. From GitHub CLI, run `gh workflow run windows-dev.yml --ref main -f release_tag=v1.4.0 -f sha256=<local-digest>` with your actual values.
+- The job downloads the asset by ID with read-only permissions. It checks file size, GitHub's SHA-256, any supplied local digest and the setup version. It installs in a custom folder, starts the installed app, repeats the installation over the same version and uninstalls it. It verifies file locks, project associations and preservation of user files and settings.
+- No compiler, separate model downloads or release uploads are involved. Keep source regression tests, signing and testing upgrades from older versions in the local release process.
+
 ## Phase 7 · Acceptance testing
 
-From an x64 Visual Studio developer PowerShell with Qt on PATH, install the Python dependencies listed under **Build and test**, then run `./Windows/Packaging/build.ps1`. This prepares the offline dependencies, builds the app and runs CTest. It stops after writing `build/windows-msvc/acceptance.xml`. The CI workflow also defaults to tests only. Installer creation and the clean-machine install, upgrade and uninstall tests require explicit selection of the manual workflow's package option.
+From an x64 Visual Studio developer PowerShell with Qt on PATH, install the Python dependencies listed under **Build and test**, then run `./Windows/Packaging/build.ps1`. This prepares the offline dependencies, builds the app and runs CTest. It stops after writing `build/windows-msvc/acceptance.xml`. Use `-Package` locally to also create the installer.
 
 The Windows runtime check inspects the three executables and two ONNX Runtime libraries for x64 architecture and the build user's home path. It checks for the FP32 audio model, the two vision models and the visual labels. For a custom LLVM-MinGW cross build, pass `-ffile-prefix-map=<absolute repository root>=.` to the C and C++ compilers for both OpenCV and the app. With LLVM-MinGW and OpenCV 4.12, add `-include iterator` to the OpenCV C++ flags for `stereo_geom.cpp` so that `std::back_inserter` is declared. Run `redact_cv_build_paths` from `Windows/prepare_analysis.py` on the configured OpenCV binary directory before building the static libraries. Repeat after reconfiguring OpenCV. Run `python Windows/Tests/windows_runtime.py <build directory>` on the build host.
 
@@ -40,7 +49,7 @@ One request runs at a time per bridge. Separate clients can work concurrently. I
 ## Phase 8 · Release candidate engineering (`0.8.0`)
 
 - Added `windows-appcast.xml`, `Windows/Packaging/update_appcast.py`, and `Windows/Packaging/publish.ps1` (counterpart to Mac `scripts/publish.sh`) with `<changes>` and `sparkle:sha256` support in `Updates.cpp`.
-- Fixed Settings → General `Auto-save` switch alignment, documented optional CI Authenticode signing setup, and added `Windows/Tests/phase8_acceptance.ps1` and `Windows/PHASE8_QA.md` for deferred physical Windows 11 hardware sign-off.
+- Fixed Settings → General `Auto-save` switch alignment, documented local Authenticode signing, and added `Windows/Tests/phase8_acceptance.ps1` and `Windows/PHASE8_QA.md` for deferred physical Windows 11 hardware sign-off.
 
 ## Phase 7.9 · Updates, About, code-signing and packaging readiness
 
