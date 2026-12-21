@@ -13,6 +13,10 @@ version_match = re.search(r"project\(GhostCutWindows VERSION (\d+\.\d+\.\d+) LAN
 assert version_match, "Missing numeric 3-part SemVer in Windows/CMakeLists.txt"
 version = version_match.group(1)
 
+xcode = (root / "GhostCut.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+mac_versions = set(re.findall(r"^\s*MARKETING_VERSION\s*=\s*([^;]+);", xcode, re.MULTILINE))
+assert mac_versions == {version}, f"Windows {version} must match the Mac marketing version(s) {mac_versions}"
+
 readme = (windows / "README.md").read_text(encoding="utf-8")
 assert readme.startswith(f"# GhostCut Windows Dev {version}\n"), f"README heading out of sync with CMake version {version}"
 
