@@ -38,7 +38,7 @@ QString endpointOf(const QString& config) {
 }
 QByteArray jsonPatch(QByteArray data,QString config,bool install) {
     const auto clean=stripBom(data);
-    auto doc=QJsonDocument::fromJson(clean.isEmpty()?"{}":clean);
+    auto doc=QJsonDocument::fromJson(clean.isEmpty()?QByteArrayLiteral("{}"):clean);
     auto root=doc.object();
     if (!doc.isObject() || (root.contains("mcpServers") && !root.value("mcpServers").isObject())) throw conflict;
     auto servers=root.value("mcpServers").toObject();
