@@ -56,7 +56,11 @@ Copy-Item "$ff/bin/ffmpeg.exe","$ff/bin/ffprobe.exe" "$build/obj/"
 Copy-Item "$speech/win/bin/whisper-cli.exe","$speech/speech.bin" "$build/obj/"
 python "$root/Windows/Tests/windows_runtime.py" "$build/obj"
 Assert-NativeSuccess
-ctest --test-dir "$build/obj" '--no-tests=error' --output-on-failure --output-junit "$build/acceptance.xml"
+if ($Package -and $env:GITHUB_ACTIONS -eq 'true') {
+    ctest --test-dir "$build/obj" -R '^(timeline|window|windows_runtime|mac_reference|packaging_check)$' '--no-tests=error' --output-on-failure --output-junit "$build/acceptance.xml"
+} else {
+    ctest --test-dir "$build/obj" '--no-tests=error' --output-on-failure --output-junit "$build/acceptance.xml"
+}
 Assert-NativeSuccess
 if (!$Package) { return }
 
