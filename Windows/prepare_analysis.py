@@ -25,7 +25,8 @@ def fetch(path, url, expected):
     path.parent.mkdir(exist_ok=True, parents=True)
     if not valid(path):
         stage = path.with_suffix(path.suffix + ".part")
-        with urllib.request.urlopen(url, timeout=120) as source, stage.open("wb") as dest:
+        req = urllib.request.Request(url, headers={"User-Agent": "GhostCut-Build/1.0"})
+        with urllib.request.urlopen(req, timeout=120) as source, stage.open("wb") as dest:
             shutil.copyfileobj(source, dest)
         if not valid(stage):
             raise RuntimeError(f"Invalid download digest for {path.name}")
