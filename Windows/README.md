@@ -1,4 +1,4 @@
-# GhostCut Windows Dev 0.9.0
+# GhostCut Windows Dev 0.10.0
 
 Each Windows milestone implements a subset of the Mac editor. See [the parity checklist](MAC_PARITY.md) for the Swift references, required comparisons and outstanding differences.
 

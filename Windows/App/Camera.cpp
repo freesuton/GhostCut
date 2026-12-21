@@ -177,7 +177,7 @@ std::vector<Pose> targets(const std::vector<Pose>& raw,const std::vector<Step>& 
                 : cornerAxes
                 ? std::array<double,4>{0.5*headroom,0.5*headroom,0.5*headroom,0.5*headroom}
                 : std::array<double,4>{0.5*headroom*aspect,0.5*headroom,0.35*headroom,0.15*headroom};
-            const double effectiveSmooth=std::min(1.5,smooth*cropScale);
+            const double effectiveSmooth=std::min(1.5,smooth*std::max(0.55,cropScale));
             const int axisCount=cornerAxes?4:3;
             for(int axis=0;axis<axisCount;++axis){
                 check();
@@ -450,6 +450,7 @@ QJsonObject analysis::stabilize(const Request& r,std::function<void(int)> report
         corners.push_back(q);
     }
     if(automatic && zoom>1.005 && opts["optimizePath"].toBool() && !opts["cameraLock"].toBool())fitFrame(samples,zoom,corners);
+    if(automatic && r.lockedZoom>1.0)zoom=std::max(zoom,r.lockedZoom);
     report(100);
     return {{"asset",r.uid},{"start",r.adjust?r.existing["start"].toDouble():r.first/48000.},
         {"end",r.adjust?r.existing["end"].toDouble():r.last/48000.},{"enabled",true},{"zoom",zoom},
@@ -480,6 +481,110 @@ QVariantMap analysis::summary(const gc::Clip& c,double rate) {
     return {{"enabled",p["enabled"].toBool(true)},{"covers",covers(c,rate,p)},
         {"zoom",p["zoom"].toDouble(1)},{"adjustable",!p["motion"].toObject()["steps"].toArray().empty()},
         {"settings",settings(p["settings"].toObject()).toVariantMap()}};
+}
+
+QJsonObject analysis::motionProfile(const QJsonObject& motion) {
+    const auto arr=motion["steps"].toArray();
+    const double aspect=motion["aspect"].toDouble(1.0);
+    auto round4=[](double v){return std::isfinite(v)?std::round(v*10000.0)/10000.0:0.0;};
+    if(arr.isEmpty()) {
+        return {{"duration",0.0},{"aspect",round4(aspect)},{"frames",0},{"segments",0},
+            {"pan_x",0.0},{"pan_y",0.0},{"excursion_x",0.0},{"excursion_y",0.0},
+            {"jitter_rms",0.0},{"sway_rms",0.0},{"roll_peak_deg",0.0},{"roll_jitter_deg",0.0},
+            {"scale_net",0.0},{"scale_jitter",0.0},{"perspective_coverage",0.0}};
+    }
+    struct Item { double time; int seg; double dx,dy,angle,scale; bool persp; };
+    std::vector<Item> items;
+    items.reserve(arr.size());
+    int homographyHits=0;
+    for(int i=0;i<arr.size();++i) {
+        auto s=arr[i].toObject();
+        bool hp=s["homography"].toArray().size()==8;
+        if(i>0 && hp)++homographyHits;
+        items.push_back({s["time"].toDouble(),s["segment"].toInt(),s["dx"].toDouble(),s["dy"].toDouble(),
+            s["angle"].toDouble(),s["logScale"].toDouble(),hp});
+    }
+    const double duration=std::max(0.0,items.back().time-items.front().time);
+    const double persp=items.size()>1?double(homographyHits)/double(items.size()-1):0.0;
+    int segmentCount=0;
+    size_t longestLen=0;
+    double domPanX=0,domPanY=0,maxExX=0,maxExY=0,maxRollPeak=0,maxScaleNet=0;
+    double jitterSq=0,swaySq=0,rollJitSq=0,scaleJitSq=0;
+    int jitterN=0,swayN=0,rotScaleN=0;
+    const double rad2deg=180.0/3.14159265358979323846;
+
+    for(size_t start=0,end=0;start<items.size();start=end) {
+        ++end;
+        while(end<items.size() && items[end].seg==items[start].seg)++end;
+        ++segmentCount;
+        const size_t len=end-start;
+        if(len>1) {
+            std::vector<double> tx(len,0),ty(len,0),clampedAng(len,0),clampedSc(len,0),medAng(len,0),medSc(len,0),devAng,devSc;
+            for(size_t i=start+1;i<end;++i) {
+                size_t lo=std::max(start+1,i>=4?i-4:start+1),hi=std::min(end-1,i+4);
+                std::vector<double> va,vs;
+                for(size_t j=lo;j<=hi;++j){va.push_back(items[j].angle);vs.push_back(items[j].scale);}
+                medAng[i-start]=medianOf(va);medSc[i-start]=medianOf(vs);
+                devAng.push_back(std::abs(items[i].angle-medAng[i-start]));
+                devSc.push_back(std::abs(items[i].scale-medSc[i-start]));
+            }
+            const double madAng=std::max(0.0010,1.4826*medianOf(devAng));
+            const double madSc=std::max(0.0012,1.4826*medianOf(devSc));
+            double cumAng=0,cumSc=0,minX=0,maxX=0,minY=0,maxY=0,minA=0,maxA=0;
+            for(size_t k=1;k<len;++k) {
+                const auto& s=items[start+k];
+                tx[k]=tx[k-1]+s.dx;
+                ty[k]=ty[k-1]+s.dy;
+                minX=std::min(minX,tx[k]);maxX=std::max(maxX,tx[k]);
+                minY=std::min(minY,ty[k]);maxY=std::max(maxY,ty[k]);
+                double ca=std::clamp(s.angle,medAng[k]-2.2*madAng,medAng[k]+2.2*madAng);
+                double cs=std::clamp(s.scale,medSc[k]-2.2*madSc,medSc[k]+2.2*madSc);
+                clampedAng[k]=ca;clampedSc[k]=cs;
+                cumAng+=ca;cumSc+=cs;
+                minA=std::min(minA,cumAng);maxA=std::max(maxA,cumAng);
+            }
+            if(len>longestLen) {longestLen=len;domPanX=tx[len-1];domPanY=ty[len-1];}
+            maxExX=std::max(maxExX,maxX-minX);
+            maxExY=std::max(maxExY,maxY-minY);
+            maxRollPeak=std::max(maxRollPeak,(maxA-minA)*rad2deg);
+            maxScaleNet=std::max(maxScaleNet,std::exp(std::abs(cumSc))-1.0);
+            const double endX=tx[len-1],endY=ty[len-1];
+            for(size_t k=0;k<len;++k) {
+                double f=double(k)/double(len-1);
+                double rx=tx[k]-endX*f,ry=ty[k]-endY*f;
+                swaySq+=rx*rx+ry*ry;
+                ++swayN;
+            }
+            if(len>=3) {
+                for(size_t k=1;k+1<len;++k) {
+                    const auto& s0=items[start+k];
+                    const auto& s1=items[start+k+1];
+                    double jx=0.5*(s1.dx-s0.dx),jy=0.5*(s1.dy-s0.dy);
+                    jitterSq+=jx*jx+jy*jy;++jitterN;
+                    double ja=0.5*(clampedAng[k+1]-clampedAng[k])*rad2deg;
+                    double js=0.5*(clampedSc[k+1]-clampedSc[k]);
+                    rollJitSq+=ja*ja;scaleJitSq+=js*js;++rotScaleN;
+                }
+            }
+        }
+    }
+    return {
+        {"duration",round4(duration)},
+        {"aspect",round4(aspect)},
+        {"frames",int(items.size())},
+        {"segments",segmentCount},
+        {"pan_x",round4(domPanX)},
+        {"pan_y",round4(domPanY)},
+        {"excursion_x",round4(maxExX)},
+        {"excursion_y",round4(maxExY)},
+        {"jitter_rms",round4(jitterN>0?std::sqrt(jitterSq/jitterN):0.0)},
+        {"sway_rms",round4(swayN>0?std::sqrt(swaySq/swayN):0.0)},
+        {"roll_peak_deg",round4(maxRollPeak)},
+        {"roll_jitter_deg",round4(rotScaleN>0?std::sqrt(rollJitSq/rotScaleN):0.0)},
+        {"scale_net",round4(maxScaleNet)},
+        {"scale_jitter",round4(rotScaleN>0?std::sqrt(scaleJitSq/rotScaleN):0.0)},
+        {"perspective_coverage",round4(persp)}
+    };
 }
 
 namespace {

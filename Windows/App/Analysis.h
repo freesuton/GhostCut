@@ -13,7 +13,7 @@ struct Request {
     int id=0,asset=0;
     QString source,uid,key;
     qint64 first=0,last=0; // forward source interval, 48 kHz clock
-    double fps=0,aspect=0;
+    double fps=0,aspect=0,lockedZoom=0;
     QJsonObject settings,existing;
     bool adjust=false,force=false;
     bool cancelled=false;
@@ -39,6 +39,7 @@ Request interval(const gc::Clip& clip,const Asset& asset,double rate,fx::Edge ed
 QString stem(const Request& request,QString mode,qint64& origin);
 QList<Request> pending(const gc::State& state,const QList<Asset>& assets);
 QJsonObject stabilize(const Request& request,std::function<void(int)> report,bool& cacheHit);
+QJsonObject motionProfile(const QJsonObject& motion);
 QVariantMap strengthKey(const gc::Clip& clip,double rate,int frame);
 QVariantList projection(const gc::Clip& clip,double rate,double aspect,int delta);
 QString warp(const gc::Clip& clip,double rate,double aspect,int lead,int frames);

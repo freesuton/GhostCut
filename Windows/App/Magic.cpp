@@ -1,5 +1,6 @@
 #include "Magic.h"
 #include "MagicConfig.h"
+#include "Analysis.h"
 #include "Workspace.h"
 #include <QClipboard>
 #include <QDateTime>
@@ -16,6 +17,104 @@ namespace {
 using Obj=QJsonObject;
 bool external(const QString& k) {return k=="gemini" || k=="antigravity" || k=="deepseek";}
 bool supported(const QString& key) {return key=="claude" || key=="codex" || external(key);}
+QString clientLabel(const QString& k) {
+    if (k=="claude") return "Claude";
+    if (k=="codex") return "ChatGPT";
+    if (k=="antigravity") return "Antigravity";
+    if (k=="gemini") return "Gemini";
+    if (k=="deepseek") return "DeepSeek";
+    return {};
+}
+QString tierLabel(int pct) {
+    if (pct==108) return QStringLiteral("Light");
+    if (pct==128) return QStringLiteral("Strong");
+    return QStringLiteral("Balanced");
+}
+QList<double> sampleTimes(double lo,double hi,int count=6) {
+    hi=std::max(lo,hi);
+    const double dur=hi-lo;
+    if (dur<=0.08 || count<=1) return {std::round((lo+hi)*50.0)/100.0};
+    QList<double> out;
+    for (int i=0;i<count;++i) {
+        double f=(i+0.5)/double(count);
+        out<<std::round((lo+dur*f)*100.0)/100.0;
+    }
+    return out;
+}
+QString profileLine(const Obj& p) {
+    return QString("duration=%1s, frames=%2, segments=%3, aspect=%4, net_pan=(%5, %6) frame-heights, excursion=(%7, %8), jitter_rms=%9, sway_rms=%10, roll_peak=%11 deg, roll_jitter=%12 deg, scale_net=%13%, scale_jitter=%14, perspective_coverage=%15%")
+        .arg(p["duration"].toDouble(),0,'f',2)
+        .arg(p["frames"].toInt())
+        .arg(p["segments"].toInt())
+        .arg(p["aspect"].toDouble(),0,'f',3)
+        .arg(p["pan_x"].toDouble(),0,'f',3)
+        .arg(p["pan_y"].toDouble(),0,'f',3)
+        .arg(p["excursion_x"].toDouble(),0,'f',3)
+        .arg(p["excursion_y"].toDouble(),0,'f',3)
+        .arg(p["jitter_rms"].toDouble(),0,'f',4)
+        .arg(p["sway_rms"].toDouble(),0,'f',4)
+        .arg(p["roll_peak_deg"].toDouble(),0,'f',2)
+        .arg(p["roll_jitter_deg"].toDouble(),0,'f',3)
+        .arg(p["scale_net"].toDouble()*100.0,0,'f',1)
+        .arg(p["scale_jitter"].toDouble(),0,'f',4)
+        .arg(p["perspective_coverage"].toDouble()*100.0,0,'f',0);
+}
+Obj extractJsonObject(const QString& raw) {
+    const auto trimmed=raw.trimmed().toUtf8();
+    if (auto doc=QJsonDocument::fromJson(trimmed);doc.isObject()) return doc.object();
+    for (int start=0;start<trimmed.size();++start) {
+        if (trimmed[start]!='{') continue;
+        int depth=0;
+        bool inStr=false,esc=false;
+        for (int j=start;j<trimmed.size();++j) {
+            char c=trimmed[j];
+            if (inStr) {
+                if (esc) esc=false;
+                else if (c=='\\') esc=true;
+                else if (c=='"') inStr=false;
+            } else {
+                if (c=='"') inStr=true;
+                else if (c=='{') ++depth;
+                else if (c=='}') {
+                    if (--depth==0) {
+                        auto doc=QJsonDocument::fromJson(trimmed.mid(start,j-start+1));
+                        if (doc.isObject()) {
+                            auto o=doc.object();
+                            if (o.contains("clips") || o.contains("mode") || o.contains("cropping_ratio")) return o;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return {};
+}
+QString smartRules(int tierPct) {
+    const double tierZoom=tierPct/100.0;
+    const double maxCrop=1.0-1.0/tierZoom;
+    const double cropPct=maxCrop*100.0;
+    const double exCap=(tierZoom-1.0)*0.85;
+    return QString(
+        "Target Unified Zoom Tier: %1% (fixed constant zoom = %2x, maximum crop ceiling = %3%, cropping_ratio = %4).\n"
+        "All selected clips will be locked to this exact %1% Zoom so cuts connect seamlessly without zoom jumps.\n"
+        "Choose optimal stabilization parameters within this %1% Zoom ceiling:\n"
+        "- mode: \"Translation\" (X/Y shift only; minimal distortion when roll_peak < 0.25 deg and no 3D tilt), "
+        "\"Similarity\" (default; X/Y + roll + scale, safest for handheld shots, pans, telephoto, talking heads, or burned-in captions/watermarks), "
+        "or \"Perspective\" (8-DOF 3D warp; use only when perspective_coverage >= 75% and wide-angle 3D walking/parallax clearly benefits).\n"
+        "- camera_lock: true ONLY when the visual frames show an intended static tripod shot AND excursion_x < %5 AND excursion_y < %5 AND scale_net < 6% AND subjects/text have safe margin inside the %3% crop. Otherwise false.\n"
+        "- zoom: true (always true).\n"
+        "- optimize_path: true for smooth L1 camera velocity (set false only when camera_lock is true).\n"
+        "- cropping_ratio: %4 (fixed to match the %1% unified Zoom tier).\n"
+        "- smooth (0.0 to 1.0): temporal smoothing strength for the ADMM L1 corridor solver (0.35-0.55 for light micro-shake or snappy handheld feel; 0.60-0.80 for standard handheld/walking/panning; 0.80-0.95 for heavy shake or slow cinematic/aerial glide to extract maximum smoothness inside the %1% corridor).\n"
+        "- strength (0.0 to 1.0): overall stabilization blend (0.85-1.00 normally; 0.55-0.82 if tight edge framing or heavy shake exceeds the %1% budget).\n"
+        "- keyframes: [] when shake and framing are uniform; OR 2-4 {\"time\": <source_seconds_within_range>, \"value\": <0..1>} points sorted by time to adapt stabilization strength across different phases of the shot while keeping the unified %1% Zoom.")
+        .arg(tierPct)
+        .arg(tierZoom,0,'f',2)
+        .arg(cropPct,0,'f',1)
+        .arg(maxCrop,0,'f',4)
+        .arg(exCap,0,'f',3);
+}
 QString homeFor(QString folder) {
     return QStandardPaths::isTestModeEnabled()?folder+"/test-profile":QDir::homePath();
 }
@@ -42,14 +141,22 @@ Magic::Magic(Workspace* w):QObject(w),live(w) {
     connect(&runner,&QProcess::errorOccurred,this,[this](auto e){
         if (e==QProcess::FailedToStart) fail("Could not launch the local runner. Check the installation.");
     });
-    connect(w,&Workspace::switching,this,&Magic::discard);
-    connect(w,&Workspace::switched,this,&Magic::changed);
+    smartTimeout.setSingleShot(true);
+    connect(&smartTimeout,&QTimer::timeout,this,[this]{failSmart("AI stabilization timed out. Try again.");});
+    connect(&smartRunner,&QProcess::readyReadStandardOutput,this,&Magic::receiveSmart);
+    connect(&smartRunner,&QProcess::readyReadStandardError,this,[this]{smartRunner.readAllStandardError();});
+    connect(&smartRunner,&QProcess::finished,this,&Magic::finishSmart);
+    connect(&smartRunner,&QProcess::errorOccurred,this,[this](auto e){
+        if (e==QProcess::FailedToStart) failSmart("Could not launch the local AI runner. Check the installation.");
+    });
+    connect(w,&Workspace::switching,this,[this]{discard();cancelSmartStabilize();});
+    connect(w,&Workspace::switched,this,[this]{emit changed();emit smartChanged();});
     connect(w,&Workspace::edited,this,[this]{
         if (draft && !valid()) fail("The project changed. Start a new draft to use the latest edit.");
         else if (phase=="done") discard();
     });
 }
-Magic::~Magic() {phase="destroying";stop();}
+Magic::~Magic() {phase="destroying";stop();stopSmart();}
 
 QString Magic::prefsFile() const {
     auto folder=live->agents()->folder;
@@ -86,14 +193,17 @@ QString Magic::setup(QString client,bool enable) {
             return error;
         }
         prefs.setValue("managed/"+client,true);
+        emit preferencesChanged();
         return {};
     }
     if (client==key) discard();
+    if (client==smartClient && smartActive) cancelSmartStabilize();
     QString result;
     if (prefs.value("managed/"+client).toBool())
         result=magic::mergeConfig(path(client),client,h->config(client),false);
     if (auto error=h->disable(client);!error.isEmpty()) return error;
     prefs.remove("managed/"+client);
+    emit preferencesChanged();
     return result.isEmpty()?QString():"Disconnected. Settings changed outside GhostCut. Remove the old entry manually.";
 }
 
@@ -432,4 +542,400 @@ void Magic::discard() {
 }
 void Magic::fail(QString reason) {
     phase="error";stop();message=reason;emit changed();
+}
+
+QString Magic::connectedClient() const {
+    auto h=live->agents();
+    const auto tab=lastTab();
+    if (h->servers.contains(tab) && (external(tab) || !program(tab).isEmpty())) return tab;
+    for (const QString& k:{QStringLiteral("claude"),QStringLiteral("codex")})
+        if (h->servers.contains(k) && !program(k).isEmpty()) return k;
+    for (const QString& k:{QStringLiteral("antigravity"),QStringLiteral("gemini"),QStringLiteral("deepseek")})
+        if (h->servers.contains(k)) return k;
+    if (h->servers.contains(tab)) return tab;
+    for (const QString& k:{QStringLiteral("claude"),QStringLiteral("codex")})
+        if (h->servers.contains(k)) return k;
+    return {};
+}
+QString Magic::connectedClientName() const {
+    return clientLabel(connectedClient());
+}
+int Magic::smartZoomTier() const {
+    if (prefsFile().isEmpty()) return 116;
+    const int v=QSettings(prefsFile(),QSettings::IniFormat).value("smartZoomTier",116).toInt();
+    if (v==105 || v==108) return 108;
+    if (v==120 || v==128) return 128;
+    return 116;
+}
+void Magic::setSmartZoomTier(int value) {
+    if (value!=108 && value!=116 && value!=128) return;
+    if (prefsFile().isEmpty() || value==smartZoomTier()) return;
+    QSettings(prefsFile(),QSettings::IniFormat).setValue("smartZoomTier",value);
+    emit preferencesChanged();
+}
+
+void Magic::stopSmart() {
+    smartTimeout.stop();
+    if (smartTrackConn) {disconnect(smartTrackConn);smartTrackConn={};}
+    if (smartPhase=="tracking" && smartOwner && smartOwner->analysis()["kind"]=="video")
+        smartOwner->cancelAnalysis();
+    if (smartRunner.state()!=QProcess::NotRunning) {smartRunner.kill();smartRunner.waitForFinished(1500);}
+    smartDraft.reset();
+    smartTemp.reset();
+    smartTargets.clear();
+    smartActive=false;
+    smartPhase.clear();
+    smartText.clear();
+    smartBuffer.clear();
+    smartLastMsg.clear();
+    smartRunnerErr.clear();
+}
+void Magic::cancelSmartStabilize() {
+    if (!smartActive && smartReason.isEmpty() && smartProblem.isEmpty()) return;
+    stopSmart();
+    emit smartChanged();
+}
+void Magic::failSmart(QString reason) {
+    stopSmart();
+    smartProblem=reason;
+    emit smartChanged();
+}
+
+QString Magic::smartStabilize() {
+    if (smartActive || phase!="idle" || runner.state()!=QProcess::NotRunning)
+        return "Wait for the current AI task to finish.";
+    const auto client=connectedClient();
+    if (client.isEmpty()) return "unconnected";
+    auto& e=*live->editor();
+    if (e.restricted() || e.importing() || e.transcribing() || e.exporting() || e.analysis()["count"].toInt())
+        return "Wait for an editable, idle project.";
+    if (!external(client) && program(client).isEmpty()) {
+        smartProblem="Choose the installed command line runner in Magic settings first.";
+        emit smartChanged();
+        return smartProblem;
+    }
+    const auto& state=e.timeline.state();
+    QList<int> targets;
+    bool needsTracking=false;
+    for (const auto& c:state.clips) {
+        if (!state.selected.contains(c.id) || c.track<=0 || c.fixed() || state.locked(c.track)) continue;
+        if (c.asset<0 || c.asset>=e.library.size()) continue;
+        const auto& a=e.library.at(c.asset);
+        if (a.still || a.missing || !a.video) continue;
+        if (e.project.ids.value(c.id).isEmpty()) e.project.ids[c.id]=Project::uuid();
+        targets<<c.id;
+        const bool hasMotion=c.stabilization &&
+            !c.stabilization->data["motion"].toObject()["steps"].toArray().isEmpty() &&
+            analysis::summary(c,state.rate)["covers"].toBool();
+        if (!hasMotion) needsTracking=true;
+    }
+    if (targets.isEmpty()) return "Select an unlocked video clip first.";
+
+    smartOwner=&e;
+    smartClient=client;
+    smartTargets=targets;
+    smartRunTier=smartZoomTier();
+    smartReason.clear();
+    smartProblem.clear();
+    smartActive=true;
+
+    if (needsTracking) {
+        smartPhase="tracking";
+        smartText="Tracking motion · 0%";
+        smartTrackConn=connect(&e,&Editor::analysisChanged,this,&Magic::checkSmartTracking);
+        emit smartChanged();
+        e.stabilize("start",{});
+        return {};
+    }
+    launchSmartAI();
+    return {};
+}
+
+void Magic::checkSmartTracking() {
+    if (!smartActive || smartPhase!="tracking" || !smartOwner) return;
+    const auto info=smartOwner->analysis();
+    if (info["count"].toInt()>0) {
+        smartText=QString("Tracking motion · %1%").arg(info["progress"].toInt());
+        emit smartChanged();
+        return;
+    }
+    if (smartTrackConn) {disconnect(smartTrackConn);smartTrackConn={};}
+    const auto camErr=info["cameraError"].toString();
+    const auto& state=smartOwner->timeline.state();
+    bool anyReady=false;
+    for (const auto& c:state.clips) {
+        if (!smartTargets.contains(c.id) || !c.stabilization) continue;
+        if (!c.stabilization->data["motion"].toObject()["steps"].toArray().isEmpty() &&
+            analysis::summary(c,state.rate)["covers"].toBool()) {
+            anyReady=true;
+            break;
+        }
+    }
+    if (!anyReady) {
+        failSmart(camErr.isEmpty()?"Motion tracking failed for this clip.":camErr);
+        return;
+    }
+    launchSmartAI();
+}
+
+void Magic::launchSmartAI() {
+    if (!smartOwner || smartOwner!=live->editor()) {failSmart("The project closed.");return;}
+    auto& e=*smartOwner;
+    const auto& state=e.timeline.state();
+    QStringList clipLines;
+    QList<int> readyIDs;
+    for (const auto& c:state.clips) {
+        if (!smartTargets.contains(c.id) || !c.stabilization) continue;
+        const auto motion=c.stabilization->data["motion"].toObject();
+        if (motion["steps"].toArray().isEmpty() || !analysis::summary(c,state.rate)["covers"].toBool()) continue;
+        const auto& a=e.library.at(c.asset);
+        const auto clipUUID=e.project.ids.value(c.id);
+        const auto assetUUID=a.metadata["id"].toString();
+        const double s0=c.stabilization->data["start"].toDouble();
+        const double s1=c.stabilization->data["end"].toDouble();
+        QStringList tList;
+        for (double t:sampleTimes(s0,s1)) tList<<QString::number(t,'f',2);
+        const auto prof=analysis::motionProfile(motion);
+        clipLines<<QString("- clip_id: \"%1\", name: \"%2\", asset_id: \"%3\", source_range: [%4, %5], sample_times: [%6]\n  motion_profile: %7")
+            .arg(clipUUID,a.name,assetUUID)
+            .arg(s0,0,'f',3).arg(s1,0,'f',3)
+            .arg(tList.join(", "),profileLine(prof));
+        readyIDs<<c.id;
+    }
+    if (readyIDs.isEmpty()) {failSmart("No tracked motion data available.");return;}
+    smartTargets=readyIDs;
+    const auto projectTitle=live->tabs().at(live->active()).toMap()["name"].toString();
+
+    if (external(smartClient)) {
+        const double maxCrop=1.0-100.0/double(smartRunTier);
+        const QString request="Use only the ghostcut-dev MCP tools. Call get_project first and verify the project name "+
+            literal(projectTitle)+". Otherwise stop.\n\n"
+            "Smart-stabilize the following timeline video clip(s) at the unified "+QString::number(smartRunTier)+"% Zoom tier by combining visual frame inspection with optical-flow motion telemetry:\n"+
+            clipLines.join("\n")+"\n\n"
+            "Steps:\n"
+            "1. Call look_at_media for each clip's asset_id with times set to sample_times.\n"
+            "2. Choose optimal parameters using these rules:\n"+smartRules(smartRunTier)+"\n"
+            "3. Call set_stabilization for each clip with cropping_ratio set to "+QString::number(maxCrop,'f',4)+" and your chosen parameters, and briefly explain your choices.";
+        auto err=openApp(smartClient,request);
+        stopSmart();
+        if (!err.isEmpty()) smartProblem=err;
+        else smartReason=prefilled
+            ?QString("Sent to %1 (%2) — review and send there to apply AI parameters.").arg(clientLabel(smartClient),tierLabel(smartRunTier))
+            :QString("Copied request for %1 (%2) — paste and send there to apply AI parameters.").arg(clientLabel(smartClient),tierLabel(smartRunTier));
+        emit smartChanged();
+        return;
+    }
+
+    auto app=program(smartClient);
+    if (app.isEmpty()) {failSmart("Choose the installed command line runner first.");return;}
+    smartTemp=std::make_unique<QTemporaryDir>();
+    if (!smartTemp->isValid()) {failSmart("Temporary folder unavailable.");return;}
+    smartDraft=std::make_unique<Workspace>();
+    auto d=smartDraft->editor();
+    d->timeline=e.timeline;d->library=e.library;d->project=e.project;
+    auto pipe=smartDraft->agents();
+    pipe->privateDraft=true;
+    pipe->playhead=live->agents()->playhead;
+    pipe->draftTitle=projectTitle;
+    connect(pipe,&AgentHub::draftTool,this,[this](QString name){
+        if (!smartActive || smartPhase!="ai") return;
+        if (name=="look_at_media" || name=="get_frame") {
+            smartText=clientLabel(smartClient)+" is watching frames…";
+            emit smartChanged();
+        }
+    });
+    auto endpoint="ghostcut-dev-"+QUuid::createUuid().toString(QUuid::WithoutBraces).remove('-');
+    if (auto why=pipe->listen(smartClient,endpoint);!why.isEmpty()) {failSmart(why);return;}
+
+    smartPhase="ai";
+    smartText=QString("%1 is inspecting frames (%2)…").arg(clientLabel(smartClient),tierLabel(smartRunTier));
+    smartBuffer.clear();smartLastMsg.clear();smartRunnerErr.clear();
+    smartTimeout.start(4*60*1000);
+
+    const double maxCrop=1.0-100.0/double(smartRunTier);
+    const QString prompt=
+        "You are GhostCut's Smart Stabilization cinematographer (smart_stabilize=true).\n"
+        "Inspect the video frames for each clip below by calling look_at_media with its asset_id and times = sample_times.\n"
+        "Evaluate both the visual composition (subject type, proximity of faces/heads/subtitles/UI to frame borders, intentional camera movement vs unwanted shake) and the quantitative motion_profile.\n\n"
+        "Clips to analyze:\n"+clipLines.join("\n")+"\n\n"+smartRules(smartRunTier)+"\n\n"
+        "Do not ask questions and do not modify the project. After calling look_at_media, output ONLY raw valid JSON (no markdown fences, no extra prose) in this exact format:\n"
+        "{\"clips\":[{\"clip_id\":\"<UUID>\",\"mode\":\"Similarity\",\"camera_lock\":false,\"zoom\":true,\"optimize_path\":true,\"cropping_ratio\":"+
+        QString::number(maxCrop,'f',4)+",\"smooth\":0.48,\"strength\":0.95,\"keyframes\":[],\"reason\":\"One concise sentence explaining what you saw in the frames and how you tuned parameters for "+
+        QString::number(smartRunTier)+"% Zoom.\"}]}";
+
+    auto opt=options(smartClient);
+    auto chosenModel=opt["models"].toStringList().contains(opt["model"].toString())?opt["model"].toString():QStringLiteral("Default");
+    auto bridge=QDir::toNativeSeparators(bridgePath());
+    QStringList args;
+    if (smartClient=="claude") {
+        Obj server{{"command",bridge},{"args",QJsonArray{endpoint}}};
+        Obj config{{"mcpServers",Obj{{"ghostcut",server}}}};
+        args<<"-p"<<"--output-format"<<"stream-json"<<"--verbose"<<"--no-session-persistence"
+            <<"--strict-mcp-config"<<"--mcp-config"<<QString::fromUtf8(QJsonDocument(config).toJson(QJsonDocument::Compact))
+            <<"--permission-mode"<<"dontAsk"<<"--tools"<<""
+            <<"--allowedTools"<<"mcp__ghostcut__look_at_media"<<"mcp__ghostcut__get_frame"<<"mcp__ghostcut__get_stabilization"<<"mcp__ghostcut__get_project";
+        if (chosenModel!="Default") args<<"--model"<<chosenModel;
+        args<<"--effort"<<"low";
+    } else {
+        args<<"exec"<<"--json"<<"--ephemeral"<<"--skip-git-repo-check"<<"--ignore-user-config"
+            <<"-s"<<"read-only"<<"-C"<<smartTemp->path()
+            <<"-c"<<"mcp_servers.ghostcut.command="+literal(bridge)
+            <<"-c"<<"mcp_servers.ghostcut.args=["+literal(endpoint)+"]"
+            <<"-c"<<"mcp_servers.ghostcut.tool_timeout_sec=120"
+            <<"-c"<<"approval_policy=\"never\"";
+        if (chosenModel!="Default") args<<"-m"<<chosenModel;
+        args<<"-c"<<"model_reasoning_effort=\"low\""<<"-";
+    }
+    smartRunner.setWorkingDirectory(smartTemp->path());
+    smartRunner.start(app,args);
+    smartRunner.write(prompt.toUtf8()+"\n");
+    smartRunner.closeWriteChannel();
+    emit smartChanged();
+}
+
+void Magic::receiveSmart() {
+    smartBuffer+=smartRunner.readAllStandardOutput();
+    int nl;
+    while ((nl=smartBuffer.indexOf('\n'))>=0) {
+        auto obj=QJsonDocument::fromJson(smartBuffer.left(nl)).object();
+        smartBuffer.remove(0,nl+1);
+        auto type=obj["type"].toString();
+        if (type=="result") {
+            if (obj["is_error"].toBool()) smartRunnerErr=clientLabel(smartClient)+" could not complete AI stabilization. Check sign-in and model access.";
+            else smartLastMsg=obj["result"].toString();
+        } else if (type=="item.completed" && obj["item"].toObject()["type"]=="agent_message") {
+            smartLastMsg=obj["item"].toObject()["text"].toString();
+        } else if (type=="turn.failed") {
+            smartRunnerErr=clientLabel(smartClient)+" could not complete AI stabilization. Check sign-in and model access.";
+        }
+    }
+    if (smartBuffer.size()>4*1024*1024) smartBuffer.clear();
+}
+
+void Magic::finishSmart(int code,QProcess::ExitStatus status) {
+    if (!smartActive || smartPhase!="ai") return;
+    receiveSmart();
+    if (!smartBuffer.isEmpty()) {smartBuffer+='\n';receiveSmart();}
+    if (!smartRunnerErr.isEmpty()) {failSmart(smartRunnerErr);return;}
+    if (code || status!=QProcess::NormalExit) {
+        failSmart("The AI runner stopped. Check your sign-in, model and installation.");
+        return;
+    }
+    if (!smartOwner || smartOwner!=live->editor()) {failSmart("The project closed.");return;}
+    auto root=extractJsonObject(smartLastMsg);
+    QJsonArray list=root["clips"].toArray();
+    if (list.isEmpty() && (root.contains("mode") || root.contains("cropping_ratio") || root.contains("smooth")))
+        list.append(root);
+    if (list.isEmpty()) {
+        failSmart(smartLastMsg.trimmed().isEmpty()
+            ?clientLabel(smartClient)+" did not return valid stabilization JSON."
+            :smartLastMsg.trimmed().left(240));
+        return;
+    }
+
+    auto& e=*smartOwner;
+    auto next=e.timeline.state();
+    QHash<QString,int> uuidToId;
+    for (int id:smartTargets) uuidToId[e.project.ids.value(id)]=id;
+
+    QHash<int,QPair<Obj,QString>> recs;
+    for (int i=0;i<list.size();++i) {
+        auto item=list[i].toObject();
+        int targetId=uuidToId.value(item["clip_id"].toString(),0);
+        if (!targetId && list.size()==smartTargets.size() && i<smartTargets.size()) targetId=smartTargets[i];
+        else if (!targetId && smartTargets.size()==1) targetId=smartTargets[0];
+        if (!targetId) continue;
+
+        Obj s;
+        auto mode=item["mode"].toString();
+        if (mode.compare("Translation",Qt::CaseInsensitive)==0) s["mode"]="Translation";
+        else if (mode.compare("Perspective",Qt::CaseInsensitive)==0) s["mode"]="Perspective";
+        else s["mode"]="Similarity";
+
+        auto readBool=[&](const char* a,const char* b,bool def){
+            if (item.contains(a)) return item[a].toBool(def);
+            if (item.contains(b)) return item[b].toBool(def);
+            return def;
+        };
+        auto readNum=[&](const char* a,const char* b,double def){
+            QJsonValue v=item.contains(a)?item[a]:item.value(b);
+            double d=v.isDouble()?v.toDouble():v.isString()?v.toString().toDouble():def;
+            return std::isfinite(d)?std::clamp(d,0.0,1.0):def;
+        };
+        s["cameraLock"]=readBool("camera_lock","cameraLock",false);
+        s["autoZoom"]=readBool("zoom","autoZoom",true);
+        s["optimizePath"]=readBool("optimize_path","optimizePath",true);
+        s["croppingRatio"]=readNum("cropping_ratio","croppingRatio",0.35);
+        s["smooth"]=readNum("smooth","smooth",0.40);
+        s["strength"]=readNum("strength","strength",0.95);
+        if (item["keyframes"].isArray()) s["keys"]=item["keyframes"].toArray();
+        else s["keys"]=QJsonArray{};
+        recs[targetId]={s,item["reason"].toString().trimmed()};
+    }
+    if (recs.isEmpty()) {failSmart("AI response did not match the selected clip.");return;}
+
+    const double tierZoom=smartRunTier/100.0;
+    const double maxCrop=1.0-1.0/tierZoom;
+    const double exCap=(tierZoom-1.0)*1.15;
+    QString firstReason;
+    int applied=0;
+    for (auto& c:next.clips) {
+        if (!recs.contains(c.id) || next.locked(c.track) || !c.stabilization) continue;
+        if (c.asset<0 || c.asset>=e.library.size()) continue;
+        const auto& a=e.library.at(c.asset);
+        if (a.still || a.missing || !a.video) continue;
+        auto existing=c.stabilization->data;
+        auto motion=existing["motion"].toObject();
+        if (motion["steps"].toArray().isEmpty()) continue;
+
+        auto [opts,reason]=recs[c.id];
+        opts["autoZoom"]=true;
+        opts["croppingRatio"]=maxCrop;
+        const auto prof=analysis::motionProfile(motion);
+        if (opts["cameraLock"].toBool() &&
+            (prof["excursion_x"].toDouble()>exCap || prof["excursion_y"].toDouble()>exCap || prof["scale_net"].toDouble()>0.08)) {
+            opts["cameraLock"]=false;
+        }
+        if (opts["mode"].toString()=="Perspective" && prof["perspective_coverage"].toDouble()<=0.0) {
+            opts["mode"]="Similarity";
+        }
+        const double s0=existing["start"].toDouble(),s1=existing["end"].toDouble();
+        QJsonArray validKeys;
+        double prevT=-1e9;
+        for (auto kv:opts["keys"].toArray()) {
+            auto ko=kv.toObject();
+            if (!ko.contains("time") || !ko.contains("value")) continue;
+            double t=ko["time"].toDouble(),val=std::clamp(ko["value"].toDouble(1.0),0.0,1.0);
+            if (t<s0-1e-4 || t>s1+1e-4) continue;
+            t=std::clamp(t,s0,s1);
+            if (t<=prevT+1e-4) continue;
+            prevT=t;
+            validKeys.append(Obj{{"time",t},{"value",val}});
+        }
+        opts["keys"]=validKeys.size()>=2?validKeys:QJsonArray{};
+
+        analysis::Request req=analysis::interval(c,a,next.rate);
+        req.adjust=true;
+        req.lockedZoom=tierZoom;
+        req.existing=existing;
+        req.settings=opts;
+        try {
+            bool hit=true;
+            auto solved=analysis::stabilize(req,[](int){},hit);
+            c.stabilization=std::make_shared<const gc::CameraPath>(solved);
+            if (firstReason.isEmpty() && !reason.isEmpty()) firstReason=reason;
+            ++applied;
+        } catch (const QString& err) {
+            failSmart(err);
+            return;
+        }
+    }
+    if (!applied) {failSmart("Clip changed while AI was analyzing. Try again.");return;}
+    const auto providerLabel=clientLabel(smartClient);
+    const int usedTier=smartRunTier;
+    stopSmart();
+    if (e.timeline.commit(std::move(next))) e.edit();
+    smartReason=QString("%1 (%2): %3").arg(providerLabel,tierLabel(usedTier),
+        firstReason.isEmpty()?QStringLiteral("Parameters tuned for unified stabilization."):firstReason);
+    emit smartChanged();
 }

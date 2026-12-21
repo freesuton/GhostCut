@@ -90,6 +90,8 @@ Obj camera(const gc::Clip& c,double fps) {
         out["optimize_path"]=settings["optimizePath"];
         out["cropping_ratio"]=settings["croppingRatio"];
         for (auto k:{"mode","strength","smooth"}) out[k]=settings[k];
+        auto motion=c.stabilization->data["motion"].toObject();
+        if (!motion["steps"].toArray().isEmpty()) out["motion_profile"]=analysis::motionProfile(motion);
     }
     return out;
 }

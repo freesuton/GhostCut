@@ -183,7 +183,7 @@ struct CameraMotion: Codable, Hashable {
                 let axisBudgets: [Double] = !settings.autoZoom ? [1e6, 1e6, 1e6, 1e6] :
                     cornerAxes ? [0.5 * headroom, 0.5 * headroom, 0.5 * headroom, 0.5 * headroom] :
                     [0.5 * headroom * aspect, 0.5 * headroom, 0.35 * headroom, 0.15 * headroom]
-                let effectiveSmooth = min(1.5, smooth * cropScale)
+                let effectiveSmooth = min(1.5, smooth * max(0.55, cropScale))
                 let axisCount = cornerAxes ? 4 : 3 // Keep logScale purely on its dolly-preserving filter.
                 for axis in 0..<axisCount {
                     try Task.checkCancellation()
@@ -239,9 +239,9 @@ struct CameraMotion: Codable, Hashable {
     }
 
     func solve(_ settings: StabilizationSettings, asset: UUID, start: Double, end: Double,
-               fitFrame: Bool = true) throws -> TranslationStabilization {
+               fitFrame: Bool = true, lockedZoom: Double? = nil) throws -> TranslationStabilization {
         if settings.mode == .perspective {
-            return try solvePerspective(settings, asset: asset, start: start, end: end)
+            return try solvePerspective(settings, asset: asset, start: start, end: end, lockedZoom: lockedZoom)
         }
         let path = poses(settings.mode)
         let weights = confidenceWeights(settings)
@@ -285,7 +285,175 @@ struct CameraMotion: Codable, Hashable {
             if settings.autoZoom { zoom = max(zoom, frame.1) }
         }
         if fitFrame { fitFraming(&samples, zoom:&zoom, settings:settings) }
+        if let lockedZoom, lockedZoom > 1.0 { zoom = max(zoom, lockedZoom) }
         return TranslationStabilization(asset: asset, start: start, end: end, samples: samples,
                                          zoom: zoom, motion: self, settings: settings)
+    }
+
+    struct MotionProfile: Codable, Hashable, Sendable {
+        let duration: Double
+        let aspect: Double
+        let frames: Int
+        let segments: Int
+        let panX: Double
+        let panY: Double
+        let excursionX: Double
+        let excursionY: Double
+        let jitterRMS: Double
+        let swayRMS: Double
+        let rollPeakDeg: Double
+        let rollJitterDeg: Double
+        let scaleNet: Double
+        let scaleJitter: Double
+        let perspectiveCoverage: Double
+
+        private static func round4(_ v: Double) -> Double {
+            v.isFinite ? (v * 10000).rounded() / 10000 : 0
+        }
+
+        var dictionary: [String: Any] {
+            [
+                "duration": Self.round4(duration),
+                "aspect": Self.round4(aspect),
+                "frames": frames,
+                "segments": segments,
+                "pan_x": Self.round4(panX),
+                "pan_y": Self.round4(panY),
+                "excursion_x": Self.round4(excursionX),
+                "excursion_y": Self.round4(excursionY),
+                "jitter_rms": Self.round4(jitterRMS),
+                "sway_rms": Self.round4(swayRMS),
+                "roll_peak_deg": Self.round4(rollPeakDeg),
+                "roll_jitter_deg": Self.round4(rollJitterDeg),
+                "scale_net": Self.round4(scaleNet),
+                "scale_jitter": Self.round4(scaleJitter),
+                "perspective_coverage": Self.round4(perspectiveCoverage),
+            ]
+        }
+
+        var promptSummary: String {
+            String(
+                format: "duration=%.2fs, frames=%d, segments=%d, aspect=%.3f, net_pan=(%.3f, %.3f) frame-heights, excursion=(%.3f, %.3f), jitter_rms=%.4f, sway_rms=%.4f, roll_peak=%.2f°, roll_jitter=%.3f°, scale_net=%.1f%%, scale_jitter=%.4f, perspective_coverage=%.0f%%",
+                duration, frames, segments, aspect, panX, panY, excursionX, excursionY,
+                jitterRMS, swayRMS, rollPeakDeg, rollJitterDeg, scaleNet * 100, scaleJitter,
+                perspectiveCoverage * 100
+            )
+        }
+    }
+
+    func profile() -> MotionProfile {
+        guard !steps.isEmpty else {
+            return MotionProfile(duration: 0, aspect: aspect, frames: 0, segments: 0,
+                                 panX: 0, panY: 0, excursionX: 0, excursionY: 0,
+                                 jitterRMS: 0, swayRMS: 0, rollPeakDeg: 0, rollJitterDeg: 0,
+                                 scaleNet: 0, scaleJitter: 0, perspectiveCoverage: 0)
+        }
+        let duration = max(0, (steps.last?.time ?? 0) - (steps.first?.time ?? 0))
+        var segmentCount = 0
+        var longestLen = 0
+        var domPanX = 0.0, domPanY = 0.0
+        var maxExX = 0.0, maxExY = 0.0
+        var maxRollPeak = 0.0
+        var maxScaleNet = 0.0
+        var jitterSq = 0.0, jitterN = 0
+        var swaySq = 0.0, swayN = 0
+        var rollJitSq = 0.0, scaleJitSq = 0.0, rotScaleN = 0
+        var homographyHits = 0
+        for i in 1..<steps.count where steps[i].homography?.count == 8 { homographyHits += 1 }
+        let persp = steps.count > 1 ? Double(homographyHits) / Double(steps.count - 1) : 0
+
+        var start = 0
+        while start < steps.count {
+            var end = start + 1
+            while end < steps.count && steps[end].segment == steps[start].segment { end += 1 }
+            segmentCount += 1
+            let len = end - start
+            if len > 1 {
+                var tx = Array(repeating: 0.0, count: len)
+                var ty = Array(repeating: 0.0, count: len)
+                var clampedAng = Array(repeating: 0.0, count: len)
+                var clampedSc = Array(repeating: 0.0, count: len)
+                var medAng = Array(repeating: 0.0, count: len)
+                var medSc = Array(repeating: 0.0, count: len)
+                var devAng = [Double](), devSc = [Double]()
+                for i in (start + 1)..<end {
+                    let lo = max(start + 1, i - 4), hi = min(end - 1, i + 4)
+                    let ma = Self.median((lo...hi).map { steps[$0].angle })
+                    let ms = Self.median((lo...hi).map { steps[$0].logScale })
+                    medAng[i - start] = ma
+                    medSc[i - start] = ms
+                    devAng.append(abs(steps[i].angle - ma))
+                    devSc.append(abs(steps[i].logScale - ms))
+                }
+                let madAng = max(0.0010, 1.4826 * Self.median(devAng))
+                let madSc = max(0.0012, 1.4826 * Self.median(devSc))
+                var cumAng = 0.0, cumSc = 0.0
+                var minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0
+                var minA = 0.0, maxA = 0.0
+                for k in 1..<len {
+                    let s = steps[start + k]
+                    tx[k] = tx[k - 1] + s.dx
+                    ty[k] = ty[k - 1] + s.dy
+                    minX = min(minX, tx[k]); maxX = max(maxX, tx[k])
+                    minY = min(minY, ty[k]); maxY = max(maxY, ty[k])
+                    let ma = medAng[k], ms = medSc[k]
+                    let ca = min(ma + 2.2 * madAng, max(ma - 2.2 * madAng, s.angle))
+                    let cs = min(ms + 2.2 * madSc, max(ms - 2.2 * madSc, s.logScale))
+                    clampedAng[k] = ca
+                    clampedSc[k] = cs
+                    cumAng += ca
+                    cumSc += cs
+                    minA = min(minA, cumAng); maxA = max(maxA, cumAng)
+                }
+                if len > longestLen {
+                    longestLen = len
+                    domPanX = tx[len - 1]
+                    domPanY = ty[len - 1]
+                }
+                maxExX = max(maxExX, maxX - minX)
+                maxExY = max(maxExY, maxY - minY)
+                maxRollPeak = max(maxRollPeak, (maxA - minA) * 180.0 / .pi)
+                maxScaleNet = max(maxScaleNet, exp(abs(cumSc)) - 1.0)
+                let endX = tx[len - 1], endY = ty[len - 1]
+                for k in 0..<len {
+                    let f = Double(k) / Double(len - 1)
+                    let rx = tx[k] - endX * f
+                    let ry = ty[k] - endY * f
+                    swaySq += rx * rx + ry * ry
+                    swayN += 1
+                }
+                if len >= 3 {
+                    for k in 1..<(len - 1) {
+                        let s0 = steps[start + k], s1 = steps[start + k + 1]
+                        let jx = 0.5 * (s1.dx - s0.dx), jy = 0.5 * (s1.dy - s0.dy)
+                        jitterSq += jx * jx + jy * jy
+                        jitterN += 1
+                        let ja = 0.5 * (clampedAng[k + 1] - clampedAng[k]) * 180.0 / .pi
+                        let js = 0.5 * (clampedSc[k + 1] - clampedSc[k])
+                        rollJitSq += ja * ja
+                        scaleJitSq += js * js
+                        rotScaleN += 1
+                    }
+                }
+            }
+            start = end
+        }
+        return MotionProfile(
+            duration: duration,
+            aspect: aspect,
+            frames: steps.count,
+            segments: segmentCount,
+            panX: domPanX,
+            panY: domPanY,
+            excursionX: maxExX,
+            excursionY: maxExY,
+            jitterRMS: jitterN > 0 ? sqrt(jitterSq / Double(jitterN)) : 0,
+            swayRMS: swayN > 0 ? sqrt(swaySq / Double(swayN)) : 0,
+            rollPeakDeg: maxRollPeak,
+            rollJitterDeg: rotScaleN > 0 ? sqrt(rollJitSq / Double(rotScaleN)) : 0,
+            scaleNet: maxScaleNet,
+            scaleJitter: rotScaleN > 0 ? sqrt(scaleJitSq / Double(rotScaleN)) : 0,
+            perspectiveCoverage: persp
+        )
     }
 }

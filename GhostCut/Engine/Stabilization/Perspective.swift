@@ -87,7 +87,8 @@ extension CameraMotion {
         return simd_double3x3(SIMD3(a,b*aspect,0), SIMD3(-b/aspect,a,0), SIMD3(s.x/aspect,s.y,1))
     }
 
-    func solvePerspective(_ settings: StabilizationSettings, asset: UUID, start: Double, end: Double) throws -> TranslationStabilization {
+    func solvePerspective(_ settings: StabilizationSettings, asset: UUID, start: Double, end: Double,
+                          lockedZoom: Double? = nil) throws -> TranslationStabilization {
         var safe = settings
         safe.mode = .similarity
         let fallback = try solve(safe, asset: asset, start: start, end: end, fitFrame: false)
@@ -149,6 +150,7 @@ extension CameraMotion {
             if settings.autoZoom { zoom = max(zoom, q.requiredZoom() ?? cap) }
         }
         fitFraming(&samples, zoom:&zoom, settings:settings)
+        if let lockedZoom, lockedZoom > 1.0 { zoom = max(zoom, lockedZoom) }
         return TranslationStabilization(asset: asset, start: start, end: end, samples: samples,
                                         zoom: zoom, motion: self, settings: settings)
     }

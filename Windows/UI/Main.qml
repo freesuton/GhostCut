@@ -387,6 +387,7 @@ ApplicationWindow {
         }
     }
     SettingsPanel {id:settings}
+    function openMagicSetup() {workspace.settingsPage="magic";settings.open()}
     Dialog {
         id:aboutDialog;objectName:"aboutDialog";anchors.centerIn:Overlay.overlay;modal:true;width:440;title:"About GhostCut"
         contentItem:ColumnLayout {

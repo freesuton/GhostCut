@@ -293,6 +293,7 @@ Rectangle {
                     update("keys",keys.sort((a,b)=>a.time-b.time))
                 }
                 property var draft:({})
+                property string modeTab:"ai"
                 readonly property var opts:hasPath?path.settings:draft
                 property int clipID:panel.visual?.id||0
                 onClipIDChanged:draft=({})
@@ -302,58 +303,143 @@ Rectangle {
                     else draft=Object.assign({},draft,patch)
                 }
                 ColumnLayout {
-                    visible:camera.expanded;Layout.fillWidth:true
+                    visible:camera.expanded;Layout.fillWidth:true;spacing:8
                     RowLayout {
-                        visible:!camera.running;enabled:!camera.locked
+                        visible:camera.total===1 && camera.hasPath && !camera.running && !workspace.magic.smartRunning
+                        enabled:!camera.locked
                         Tool {
-                            visible:camera.total===1 && camera.hasPath && !!camera.path.covers
+                            visible:!!camera.path.covers
                             checked:!!camera.path.enabled;flatStyle:true
                             text:!checked?"Off":camera.opts.autoZoom===false?"Zoom off":"Zoom "+((camera.path.zoom||1)*100).toFixed(1)+"%"
                             hint:"Toggle stabilization";onClicked:editor.stabilize("toggle",{})
                         }
                         Item {Layout.fillWidth:true}
-                        Tool {visible:camera.total===1 && camera.hasPath;text:"Reset";onClicked:{camera.draft=({});editor.stabilize("reset",{})}}
-                        Tool {
-                            objectName:"stabilize";text:camera.total>1?"Stabilize "+camera.total+" clips":camera.hasPath?"Reanalyze":"Stabilize"
-                            enabled:editor.analysis.count===0
-                            onClicked:editor.stabilize("start",camera.hasPath?{}:camera.draft)
-                        }
+                        Tool {text:"Reset";onClicked:{camera.draft=({});editor.stabilize("reset",{})}}
                     }
-                    AnalysisProgress {visible:camera.running}
-                    Text {
-                        visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim
-                        text:editor.analysis.cameraError||(camera.hasPath && !camera.path.covers?"Range changed. Reanalyze to stabilize this clip.":
-                            camera.hasPath && !camera.path.adjustable?"Reanalyze once to unlock all controls.":"")
+                    RowLayout {
+                        Layout.fillWidth:true;spacing:4
+                        enabled:!camera.locked && !camera.running && !workspace.magic.smartRunning
+                        Tool {
+                            objectName:"stabilizeTabAI"
+                            Layout.fillWidth:true;text:"✧  AI Smart"
+                            checked:camera.modeTab==="ai"
+                            onClicked:camera.modeTab="ai"
+                        }
+                        Tool {
+                            objectName:"stabilizeTabManual"
+                            Layout.fillWidth:true;text:"Manual"
+                            checked:camera.modeTab==="manual"
+                            onClicked:camera.modeTab="manual"
+                        }
                     }
                     ColumnLayout {
-                        enabled:!camera.locked && !(camera.running && !editor.analysis.adjusting) && (!camera.hasPath || (camera.path.adjustable && camera.path.enabled && camera.path.covers))
-                        Layout.fillWidth:true
-                        Choice {
-                            label:"Mode";options:["Translation","Similarity","Perspective"]
-                            current:options.indexOf(camera.opts.mode||"Similarity")
-                            onPick:i=>camera.update("mode",options[i])
-                        }
-                        RowLayout {
-                            Tool {text:"Camera Lock";checked:!!camera.opts.cameraLock;onClicked:camera.update("cameraLock",!checked)}
-                            Tool {text:"Zoom";checked:camera.opts.autoZoom!==false;onClicked:camera.update("autoZoom",!checked)}
-                        }
-                        Tool {text:"Optimize path (L1)";enabled:!camera.opts.cameraLock;checked:camera.opts.optimizePath!==false;onClicked:camera.update("optimizePath",!checked)}
-                        Parameter {label:"Cropping Ratio";enabled:camera.opts.autoZoom!==false;amount:camera.opts.croppingRatio??0.5;high:1;step:0.01;onChange:v=>camera.update("croppingRatio",v)}
-                        Parameter {label:"Smooth";enabled:!camera.opts.cameraLock;amount:camera.opts.smooth??0.25;high:1;step:0.01;onChange:v=>camera.update("smooth",v)}
-                        RowLayout {
-                            visible:camera.hasPath && camera.total===1
-                            Tool {
-                                text:camera.key.has?"◆ Remove strength key":"◇ Add strength key"
-                                enabled:camera.key.time!==undefined
-                                onClicked:camera.setKey(camera.key.has?undefined:camera.key.value)
+                        visible:camera.modeTab==="ai"
+                        Layout.fillWidth:true;spacing:8
+                        ColumnLayout {
+                            visible:!camera.running && !workspace.magic.smartRunning;enabled:!camera.locked
+                            Layout.fillWidth:true;spacing:6
+                            RowLayout {
+                                Layout.fillWidth:true;spacing:4
+                                Repeater {
+                                    model:[{tier:108,label:"Light",hint:"Light — minimal cropping to protect portraits & edge captions"},
+                                           {tier:116,label:"Balanced",hint:"Balanced — recommended blend of smoothness & framing"},
+                                           {tier:128,label:"Strong",hint:"Strong — maximum stabilization for heavy handheld shake"}]
+                                    Tool {
+                                        required property var modelData
+                                        objectName:"smartZoom"+modelData.tier
+                                        Layout.fillWidth:true
+                                        text:modelData.label
+                                        checked:workspace.magic.smartZoomTier===modelData.tier
+                                        enabled:editor.analysis.count===0 && !workspace.magic.smartRunning
+                                        hint:modelData.hint
+                                        onClicked:workspace.magic.smartZoomTier=modelData.tier
+                                    }
+                                }
                             }
-                            Tool {text:"Clear";visible:!!camera.opts.keys?.length;onClicked:camera.update("keys",[])}
+                            Tool {
+                                objectName:"smartStabilize"
+                                Layout.fillWidth:true
+                                enabled:editor.analysis.count===0 && !workspace.magic.smartRunning
+                                text:workspace.magic.connectedClientName
+                                    ?(camera.total>1?"✧  AI Stabilize "+camera.total+" clips · "+workspace.magic.connectedClientName:"✧  AI Stabilize · "+workspace.magic.connectedClientName)
+                                    :"✧  Connect AI for Smart Stabilize…"
+                                hint:workspace.magic.connectedClientName
+                                    ?"Analyze frames and motion with "+workspace.magic.connectedClientName+" to tune stabilization parameters"
+                                    :"Connect Claude, ChatGPT, Antigravity, Gemini or DeepSeek in Magic settings"
+                                onClicked:{
+                                    const r=workspace.magic.smartStabilize()
+                                    if (r==="unconnected") panel.appRoot.openMagicSetup()
+                                }
+                            }
                         }
-                        Parameter {
-                            label:"Strength";high:1;step:0.01
-                            enabled:!camera.opts.keys?.length || camera.key.time!==undefined
-                            amount:camera.opts.keys?.length?(camera.key.value??1):(camera.opts.strength??1)
-                            onChange:v=>camera.opts.keys?.length?camera.setKey(v):camera.update("strength",v)
+                        RowLayout {
+                            visible:workspace.magic.smartRunning
+                            Layout.fillWidth:true;spacing:8
+                            BusyIndicator {running:visible;Layout.preferredWidth:16;Layout.preferredHeight:16}
+                            Text {
+                                Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:11;color:uiTheme.textDim
+                                text:workspace.magic.smartStatus||"AI analyzing frames…"
+                            }
+                            Tool {text:"Cancel";onClicked:workspace.magic.cancelSmartStabilize()}
+                        }
+                        Text {
+                            objectName:"smartStabilizeNote"
+                            visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim
+                            text:workspace.magic.smartNote
+                        }
+                        Text {
+                            visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.accent
+                            text:workspace.magic.smartError
+                        }
+                    }
+                    ColumnLayout {
+                        visible:camera.modeTab==="manual"
+                        Layout.fillWidth:true;spacing:8
+                        RowLayout {
+                            visible:!camera.running && !workspace.magic.smartRunning;enabled:!camera.locked
+                            Item {Layout.fillWidth:true}
+                            Tool {
+                                objectName:"stabilize";text:camera.total>1?"Stabilize "+camera.total+" clips":camera.hasPath?"Reanalyze":"Stabilize"
+                                enabled:editor.analysis.count===0 && !workspace.magic.smartRunning
+                                onClicked:editor.stabilize("start",camera.hasPath?{}:camera.draft)
+                            }
+                        }
+                        AnalysisProgress {visible:camera.running && !workspace.magic.smartRunning}
+                        Text {
+                            visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim
+                            text:editor.analysis.cameraError||(camera.hasPath && !camera.path.covers?"Range changed. Reanalyze to stabilize this clip.":
+                                camera.hasPath && !camera.path.adjustable?"Reanalyze once to unlock all controls.":"")
+                        }
+                        ColumnLayout {
+                            enabled:!camera.locked && !(camera.running && !editor.analysis.adjusting) && !workspace.magic.smartRunning && (!camera.hasPath || (camera.path.adjustable && camera.path.enabled && camera.path.covers))
+                            Layout.fillWidth:true
+                            Choice {
+                                label:"Mode";options:["Translation","Similarity","Perspective"]
+                                current:options.indexOf(camera.opts.mode||"Similarity")
+                                onPick:i=>camera.update("mode",options[i])
+                            }
+                            RowLayout {
+                                Tool {text:"Camera Lock";checked:!!camera.opts.cameraLock;onClicked:camera.update("cameraLock",!checked)}
+                                Tool {text:"Zoom";checked:camera.opts.autoZoom!==false;onClicked:camera.update("autoZoom",!checked)}
+                            }
+                            Tool {text:"Optimize path (L1)";enabled:!camera.opts.cameraLock;checked:camera.opts.optimizePath!==false;onClicked:camera.update("optimizePath",!checked)}
+                            Parameter {label:"Cropping Ratio";enabled:camera.opts.autoZoom!==false;amount:camera.opts.croppingRatio??0.5;high:1;step:0.01;onChange:v=>camera.update("croppingRatio",v)}
+                            Parameter {label:"Smooth";enabled:!camera.opts.cameraLock;amount:camera.opts.smooth??0.25;high:1;step:0.01;onChange:v=>camera.update("smooth",v)}
+                            RowLayout {
+                                visible:camera.hasPath && camera.total===1
+                                Tool {
+                                    text:camera.key.has?"◆ Remove strength key":"◇ Add strength key"
+                                    enabled:camera.key.time!==undefined
+                                    onClicked:camera.setKey(camera.key.has?undefined:camera.key.value)
+                                }
+                                Tool {text:"Clear";visible:!!camera.opts.keys?.length;onClicked:camera.update("keys",[])}
+                            }
+                            Parameter {
+                                label:"Strength";high:1;step:0.01
+                                enabled:!camera.opts.keys?.length || camera.key.time!==undefined
+                                amount:camera.opts.keys?.length?(camera.key.value??1):(camera.opts.strength??1)
+                                onChange:v=>camera.opts.keys?.length?camera.setKey(v):camera.update("strength",v)
+                            }
                         }
                     }
                 }

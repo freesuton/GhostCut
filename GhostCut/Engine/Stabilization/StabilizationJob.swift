@@ -12,9 +12,17 @@ final class StabilizationJob: ObservableObject {
     @Published private(set) var cacheHits = 0
     @Published private(set) var failures = [UUID:String]()
     @Published private(set) var state = "idle"
+    let smart = SmartStabilizer()
+    private var smartSink: AnyCancellable?
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private var pendingTrims = [Clip]()
+
+    init() {
+        smartSink = smart.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
 
     deinit { task?.cancel() }
 
@@ -25,10 +33,12 @@ final class StabilizationJob: ObservableObject {
         task = nil
         if active != nil { state = "cancelled" }
         active = nil
+        if smart.running { smart.cancel() }
     }
 
     func reset() {
         cancel()
+        smart.clear()
         failures = [:]
         state = "idle"
         total = 0; processed = 0; applied = 0; fraction = 0; cacheHits = 0

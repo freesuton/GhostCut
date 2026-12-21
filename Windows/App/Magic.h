@@ -19,6 +19,13 @@ class Magic final:public QObject {
     Q_PROPERTY(QUrl preview READ preview NOTIFY changed)
     Q_PROPERTY(QStringList history READ history NOTIFY changed)
     Q_PROPERTY(QString lastTab READ lastTab WRITE setLastTab NOTIFY preferencesChanged)
+    Q_PROPERTY(bool smartRunning READ smartRunning NOTIFY smartChanged)
+    Q_PROPERTY(QString smartStatus READ smartStatus NOTIFY smartChanged)
+    Q_PROPERTY(QString smartNote READ smartNote NOTIFY smartChanged)
+    Q_PROPERTY(QString smartError READ smartError NOTIFY smartChanged)
+    Q_PROPERTY(QString connectedClient READ connectedClient NOTIFY preferencesChanged)
+    Q_PROPERTY(QString connectedClientName READ connectedClientName NOTIFY preferencesChanged)
+    Q_PROPERTY(int smartZoomTier READ smartZoomTier WRITE setSmartZoomTier NOTIFY preferencesChanged)
 public:
     explicit Magic(Workspace* parent);
     ~Magic() override;
@@ -29,6 +36,16 @@ public:
     QStringList history() const;
     QString lastTab() const;
     void setLastTab(QString value);
+    bool smartRunning() const {return smartActive;}
+    QString smartStatus() const {return smartText;}
+    QString smartNote() const {return smartReason;}
+    QString smartError() const {return smartProblem;}
+    QString connectedClient() const;
+    QString connectedClientName() const;
+    int smartZoomTier() const;
+    void setSmartZoomTier(int value);
+    Q_INVOKABLE QString smartStabilize();
+    Q_INVOKABLE void cancelSmartStabilize();
     Q_INVOKABLE QString setup(QString client,bool enable);
     Q_INVOKABLE QString path(QString client) const;
     Q_INVOKABLE QString icon(QString client) const;
@@ -48,6 +65,7 @@ public:
 signals:
     void changed();
     void preferencesChanged();
+    void smartChanged();
 private:
     Workspace* live;
     std::unique_ptr<Workspace> draft;
@@ -55,6 +73,23 @@ private:
     QPointer<Editor> owner;
     QProcess runner;
     QTimer timeout,poll;
+    std::unique_ptr<Workspace> smartDraft;
+    std::unique_ptr<QTemporaryDir> smartTemp;
+    QPointer<Editor> smartOwner;
+    QMetaObject::Connection smartTrackConn;
+    QProcess smartRunner;
+    QTimer smartTimeout;
+    QList<int> smartTargets;
+    int smartRunTier=116;
+    bool smartActive=false;
+    QString smartPhase,smartClient,smartText,smartReason,smartProblem,smartLastMsg,smartRunnerErr;
+    QByteArray smartBuffer;
+    void stopSmart();
+    void checkSmartTracking();
+    void launchSmartAI();
+    void receiveSmart();
+    void finishSmart(int code,QProcess::ExitStatus status);
+    void failSmart(QString reason);
     qint64 base=0;
     int librarySize=0;
     bool routed=false,prefilled=false;

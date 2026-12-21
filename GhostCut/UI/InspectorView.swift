@@ -3970,6 +3970,9 @@ private struct CaptionTextField: View {
 private struct StabilizationSection: View {
     let model: EditorModel
     @ObservedObject var job: StabilizationJob
+    @ObservedObject private var magic = MagicAgent.shared
+    @ObservedObject private var connections = AgentConnect.shared
+    @ObservedObject private var server = MCPServer.shared
     let clip: Clip
 
     private func set(_ path: TranslationStabilization?) {
@@ -3980,6 +3983,7 @@ private struct StabilizationSection: View {
 
     @State private var draft = StabilizationSettings()
     @State private var draggingSlider = false
+    @AppStorage("stabilizationInspectorTab") private var modeTab = "ai"
 
     private func update() {
         guard let path = clip.stabilization, path.settings != draft, path.motion != nil else { return }
@@ -4014,66 +4018,131 @@ private struct StabilizationSection: View {
     var body: some View {
         let path = clip.stabilization
         let busy = job.active == clip.id
+        let smartBusy = job.smart.running && job.smart.activeClips.contains(clip.id)
+        let provider = job.smart.activeProvider()
         let length = model.project.asset(clip.assetID)?.duration
+        let isAI = modeTab == "ai"
         InspectorSection("Stabilization", marked: path != nil) {
-            HStack {
-                if let path, path.covers(clip, length: length) {
-                    CaptionEye(on: path.enabled) {
-                        var copy = path
-                        copy.enabled.toggle()
-                        set(copy)
-                    }.disabled(busy)
-                    Text(!path.enabled ? "Off" : path.settings?.autoZoom == false ? "Zoom off" :
-                         String(format: "Zoom %.1f%%", path.zoom * 100))
-                        .foregroundStyle(Theme.textDim)
-                }
-                Spacer()
-                if !busy {
-                    if path != nil { Button("Reset") { draft = .init(); set(nil) } }
-                    Button(path == nil ? "Stabilize" : "Reanalyze") {
-                        job.start(clip, in: model, options: draft)
-                    }.disabled(job.active != nil)
+            if let path {
+                HStack {
+                    if path.covers(clip, length: length) {
+                        CaptionEye(on: path.enabled) {
+                            var copy = path
+                            copy.enabled.toggle()
+                            set(copy)
+                        }.disabled(busy || smartBusy)
+                        Text(!path.enabled ? "Off" : path.settings?.autoZoom == false ? "Zoom off" :
+                             String(format: "Zoom %.1f%%", path.zoom * 100))
+                            .foregroundStyle(Theme.textDim)
+                    }
+                    Spacer()
+                    if !busy && !smartBusy {
+                        Button("Reset") { draft = .init(); set(nil) }
+                    }
                 }
             }
 
-            if let path, !path.covers(clip, length: length) {
-                Text("Range changed. Reanalyze to stabilize this clip.")
-            }
-            if let path, path.motion == nil {
-                Text("Translation only. Reanalyze once to unlock all controls.")
-                    .foregroundStyle(Theme.textDim)
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("Mode", selection: option(\.mode)) {
-                        ForEach(StabilizationSettings.Mode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }.pickerStyle(.menu).frame(maxWidth: .infinity)
-                    if path != nil && path?.motion?.steps.first?.homography == nil && draft.mode == .perspective {
-                        Text("Reanalyze once for perspective tracking. Using similarity until then.")
+            StabilizationModeTabs(selection: $modeTab)
+                .disabled(busy || smartBusy)
+
+            if isAI {
+                if smartBusy {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(job.smart.status.isEmpty ? "AI analyzing frames…" : job.smart.status)
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Theme.textDim)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Cancel") { job.smart.cancel() }
                     }
-                    HStack(spacing: 18) {
-                        Toggle("Camera Lock", isOn: option(\.cameraLock))
-                        Toggle("Zoom", isOn: option(\.autoZoom))
-                    }.toggleStyle(.checkbox)
-                    Toggle("Optimize path (L1)", isOn: Binding(
-                        get: { draft.optimizePath != false },
-                        set: { draft.optimizePath = $0; update() }
-                    )).toggleStyle(.checkbox).disabled(draft.cameraLock)
-                        .help("Reduce jitter and smooth changes in camera speed.")
-                    parameter("Cropping Ratio", \.croppingRatio).disabled(!draft.autoZoom)
-                        .help("Higher values allow more cropping and stronger stabilization.")
-                    parameter("Smooth", \.smooth).disabled(draft.cameraLock)
-                    if draft.keys?.isEmpty != false { parameter("Strength", \.strength) }
-                    if let path, path.motion != nil {
-                        StrengthKeys(model:model, clock:model.clock, clip:clip, path:path, settings:$draft, apply:update)
+                } else {
+                    VStack(spacing: 8) {
+                        SmartZoomTierPicker(selection: Binding(
+                            get: { job.smart.zoomTier },
+                            set: { job.smart.zoomTier = $0 }
+                        ))
+                        .disabled(job.active != nil || job.smart.running)
+
+                        Button {
+                            job.smart.analyze([clip], in: model, job: job)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(provider.map { "AI Stabilize · \($0.name)" } ?? "Connect AI for Smart Stabilize…")
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .disabled(job.active != nil || job.smart.running)
+                        .help(provider != nil
+                              ? "Analyze frames and motion with your connected AI (\(job.smart.zoomTier.label))."
+                              : "Connect Claude, ChatGPT, Antigravity, Gemini or DeepSeek to enable AI Smart Stabilize.")
                     }
                 }
-                .disabled(path?.enabled == false || path?.covers(clip, length: length) == false || (job.active != nil && job.active != clip.id))
-            }
-            if let failure = job.failures[clip.id] {
-                Text(failure).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+
+                if let aiNote = job.smart.notes[clip.id] {
+                    Text(aiNote)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let aiError = job.smart.errors[clip.id] {
+                    Text(aiError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                if !busy {
+                    HStack {
+                        Spacer()
+                        Button(path == nil ? "Stabilize" : "Reanalyze") {
+                            job.start(clip, in: model, options: draft)
+                        }.disabled(job.active != nil || job.smart.running)
+                    }
+                }
+
+                if let path, !path.covers(clip, length: length) {
+                    Text("Range changed. Reanalyze to stabilize this clip.")
+                }
+                if let path, path.motion == nil {
+                    Text("Translation only. Reanalyze once to unlock all controls.")
+                        .foregroundStyle(Theme.textDim)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Picker("Mode", selection: option(\.mode)) {
+                            ForEach(StabilizationSettings.Mode.allCases, id: \.self) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }.pickerStyle(.menu).frame(maxWidth: .infinity)
+                        if path != nil && path?.motion?.steps.first?.homography == nil && draft.mode == .perspective {
+                            Text("Reanalyze once for perspective tracking. Using similarity until then.")
+                                .foregroundStyle(Theme.textDim)
+                        }
+                        HStack(spacing: 18) {
+                            Toggle("Camera Lock", isOn: option(\.cameraLock))
+                            Toggle("Zoom", isOn: option(\.autoZoom))
+                        }.toggleStyle(.checkbox)
+                        Toggle("Optimize path (L1)", isOn: Binding(
+                            get: { draft.optimizePath != false },
+                            set: { draft.optimizePath = $0; update() }
+                        )).toggleStyle(.checkbox).disabled(draft.cameraLock)
+                            .help("Reduce jitter and smooth changes in camera speed.")
+                        parameter("Cropping Ratio", \.croppingRatio).disabled(!draft.autoZoom)
+                            .help("Higher values allow more cropping and stronger stabilization.")
+                        parameter("Smooth", \.smooth).disabled(draft.cameraLock)
+                        if draft.keys?.isEmpty != false { parameter("Strength", \.strength) }
+                        if let path, path.motion != nil {
+                            StrengthKeys(model:model, clock:model.clock, clip:clip, path:path, settings:$draft, apply:update)
+                        }
+                    }
+                    .disabled(path?.enabled == false || path?.covers(clip, length: length) == false || (job.active != nil && job.active != clip.id) || smartBusy)
+                }
+                if let failure = job.failures[clip.id] {
+                    Text(failure).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .font(.system(size: 12, weight: .medium))
@@ -4104,28 +4173,137 @@ private struct StabilizationProgress: View {
 private struct BatchStabilizationSection: View {
     let model: EditorModel
     @ObservedObject var job: StabilizationJob
+    @ObservedObject private var magic = MagicAgent.shared
+    @ObservedObject private var connections = AgentConnect.shared
+    @ObservedObject private var server = MCPServer.shared
     let clips: [Clip]
     @State private var mode = StabilizationSettings.Mode.similarity
+    @AppStorage("stabilizationInspectorTab") private var modeTab = "ai"
 
     var body: some View {
+        let provider = job.smart.activeProvider()
+        let isAI = modeTab == "ai"
         InspectorSection("Stabilization") {
-            Picker("Mode", selection:$mode) {
-                ForEach(StabilizationSettings.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            Button("Stabilize \(clips.count) clips") {
-                var options = [UUID:StabilizationSettings]()
-                for c in clips {
-                    var settings = c.stabilization?.settings ?? .init()
-                    settings.mode = mode
-                    options[c.id] = settings
+            StabilizationModeTabs(selection: $modeTab)
+                .disabled(job.active != nil || job.smart.running)
+
+            if isAI {
+                if job.smart.running {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(job.smart.status.isEmpty ? "AI analyzing \(clips.count) clips…" : job.smart.status)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Cancel") { job.smart.cancel() }
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        SmartZoomTierPicker(selection: Binding(
+                            get: { job.smart.zoomTier },
+                            set: { job.smart.zoomTier = $0 }
+                        ))
+                        .disabled(job.active != nil)
+
+                        Button {
+                            job.smart.analyze(clips, in: model, job: job)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold))
+                                Text(provider.map { "AI Stabilize \(clips.count) clips · \($0.name)" } ?? "Connect AI for Smart Stabilize…").lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .disabled(job.active != nil)
+                        .help("Analyze and unify all \(clips.count) clips with AI (\(job.smart.zoomTier.label)).")
+                    }
                 }
-                job.batch(clips, in:model, options:options)
-            }.disabled(job.active != nil)
-            let failed = clips.compactMap { job.failures[$0.id] }
-            if let first = failed.first {
-                Text("\(failed.count) skipped. \(first)").foregroundStyle(.orange)
+                if let firstNote = clips.compactMap({ job.smart.notes[$0.id] }).first {
+                    Text(firstNote).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                }
+                let failed = clips.compactMap { job.smart.errors[$0.id] }
+                if let first = failed.first {
+                    Text("\(failed.count) skipped. \(first)").foregroundStyle(.orange)
+                }
+            } else {
+                Picker("Mode", selection:$mode) {
+                    ForEach(StabilizationSettings.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Button("Stabilize \(clips.count) clips") {
+                    var options = [UUID:StabilizationSettings]()
+                    for c in clips {
+                        var settings = c.stabilization?.settings ?? .init()
+                        settings.mode = mode
+                        options[c.id] = settings
+                    }
+                    job.batch(clips, in:model, options:options)
+                }.disabled(job.active != nil || job.smart.running)
+                let failed = clips.compactMap { job.failures[$0.id] }
+                if let first = failed.first {
+                    Text("\(failed.count) skipped. \(first)").foregroundStyle(.orange)
+                }
             }
         }
+    }
+}
+
+private struct StabilizationModeTabs: View {
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            tab("ai", title: "AI Smart", icon: "sparkles")
+            tab("manual", title: "Manual", icon: nil)
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.bg))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.ink.opacity(0.08)))
+    }
+
+    private func tab(_ key: String, title: String, icon: String?) -> some View {
+        let picked = selection == key
+        return Button { selection = key } label: {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                }
+                Text(title).font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(picked ? Theme.text : Theme.textDim)
+            .frame(maxWidth: .infinity)
+            .frame(height: 22)
+            .background(RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .fill(picked ? Theme.raised : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SmartZoomTierPicker: View {
+    @Binding var selection: SmartStabilizer.ZoomTier
+
+    var body: some View {
+        HStack(spacing: 1.5) {
+            ForEach(SmartStabilizer.ZoomTier.allCases) { tier in
+                let picked = selection == tier
+                Button { selection = tier } label: {
+                    Text(tier.label)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.text.opacity(picked ? 1 : 0.6))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 20)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(picked ? Theme.ink.opacity(0.16) : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(tier.helpText)
+            }
+        }
+        .padding(1.5)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.field))
     }
 }
 

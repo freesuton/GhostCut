@@ -16,12 +16,44 @@ static QByteArray readFile(QString path) {
 static int runner(QStringList args) {
     QFile input;
     CHECK(input.open(stdin,QIODevice::ReadOnly));
-    CHECK(input.readAll().contains("magic_draft=true"));
+    const auto prompt=input.readAll();
     auto endpoint=QRegularExpression("ghostcut-dev-[0-9a-f]{32}").match(args.join(' ')).captured();
     CHECK(!endpoint.isEmpty());
     CHECK(args.contains("--strict-mcp-config") || args.contains("--ignore-user-config"));
     Client c;
     CHECK(c.start(qEnvironmentVariable("GC_TEST_BRIDGE"),endpoint) && c.initialize());
+    if (prompt.contains("smart_stabilize=true")) {
+        auto proj=c.call("get_project").toObject();
+        CHECK(proj["magic_draft"]==true);
+        auto clips=proj["clips"].toArray();
+        CHECK(!clips.isEmpty());
+        Arr recs;
+        QString seenAsset;
+        for (auto entry:clips) {
+            auto clipObj=entry.toObject();
+            if (clipObj["kind"].toString()!="video") continue;
+            auto clipId=clipObj["id"].toString();
+            auto assetId=clipObj["asset_id"].toString();
+            CHECK(!clipId.isEmpty() && !assetId.isEmpty());
+            auto stab=c.call("get_stabilization",{{"clip_ids",Arr{clipId}}}).toObject()[clipId].toObject();
+            auto prof=stab["motion_profile"].toObject();
+            CHECK(stab["analyzed"]==true && prof["frames"].toInt()>5 && prof["jitter_rms"].toDouble()>0);
+            if (seenAsset.isEmpty()) {
+                seenAsset=assetId;
+                auto sheet=c.image("look_at_media",{{"asset_id",assetId},{"times",Arr{0.15,0.45,0.75,1.05}}});
+                CHECK(!sheet.isNull() && sheet.width()>64);
+            }
+            recs.append(Obj{{"clip_id",clipId},{"mode","Similarity"},{"camera_lock",false},{"zoom",true},
+                {"optimize_path",true},{"smooth",0.54},{"strength",0.92},
+                {"keyframes",Arr{}},{"reason","Handheld shot tuned within unified Zoom."}});
+        }
+        CHECK(!recs.isEmpty());
+        auto jsonStr=QString::fromUtf8(QJsonDocument(Obj{{"clips",recs}}).toJson(QJsonDocument::Compact));
+        Obj out{{"type","result"},{"result",jsonStr}};
+        puts(QJsonDocument(out).toJson(QJsonDocument::Compact).constData());
+        return 0;
+    }
+    CHECK(prompt.contains("magic_draft=true"));
     CHECK(c.call("get_project").toObject()["magic_draft"]==true);
     CHECK(c.rpc("tools/call",{{"name","save_project"}}).contains("error"));
     CHECK(c.call("add_title",{{"text","Edited on the draft"},{"start",0},{"duration",.4}}).isObject());
@@ -202,5 +234,85 @@ int main(int argc,char** argv) {
     CHECK(!m->startConnected("local").isEmpty());
     CHECK(!m->setup("local",true).isEmpty());
     CHECK(m->stage()=="idle" && !w.editor()->duration());
+
+    // End-to-end Smart Stabilization verification (3 unified Zoom tiers, multi-clip unified Zoom, CLI runners & external handoff).
+    for (QString key:{"claude","codex","antigravity","deepseek","gemini"}) CHECK(m->setup(key,false).isEmpty());
+    CHECK(m->connectedClient().isEmpty());
+    CHECK(m->smartZoomTier()==116);
+    CHECK(m->smartStabilize()=="unconnected");
+    auto shaky=tmp.filePath("shaky.mp4");
+    {
+        QProcess ff;
+        ff.start(media::tool("ffmpeg"),{"-v","error","-f","lavfi",
+            "-i","testsrc2=size=384x232:rate=30:duration=2.4,trim=end_frame=1,loop=loop=71:size=1:start=0,setpts=N/30/TB",
+            "-vf","crop=320:180:32+8*sin(1.57*n):26+6*cos(1.57*n)","-c:v","libx264",shaky});
+        CHECK(ff.waitForFinished(30000) && ff.exitCode()==0);
+    }
+    auto* ed=w.editor();
+    ed->frameSize(320,180);
+    ed->importFiles({QUrl::fromLocalFile(shaky)});
+    CHECK(QTest::qWaitFor([&]{return !ed->importing();},15000));
+    CHECK(ed->add(0,0,1,0));
+    // Split into two timeline clips and multi-select both to verify unified Zoom across split cuts:
+    int firstId=ed->clips().first().toMap()["id"].toInt();
+    ed->cut(firstId,28);
+    CHECK(ed->clips().size()==2);
+    int secondId=ed->clips().at(1).toMap()["id"].toInt();
+    ed->select(firstId,false);
+    ed->select(secondId,true);
+
+    // 1. Balanced 116% tier + Claude CLI smart stabilization from unanalyzed split clips:
+    m->setLastTab("claude");
+    CHECK(m->setup("claude",true).isEmpty());
+    CHECK(m->connectedClientName()=="Claude");
+    CHECK(m->smartStabilize().isEmpty());
+    CHECK(QTest::qWaitFor([&]{return !m->smartRunning();},45000));
+    if (!m->smartError().isEmpty()) qCritical()<<"smartError:"<<m->smartError()<<ed->analysis();
+    CHECK(m->smartError().isEmpty());
+    CHECK(m->smartNote().contains("Claude (Balanced): Handheld shot tuned within unified Zoom."));
+    for (auto entry:ed->clips()) {
+        auto stabMap=entry.toMap()["stabilization"].toMap();
+        auto stabOpts=stabMap["settings"].toMap();
+        CHECK(stabMap["covers"].toBool());
+        CHECK(qAbs(stabMap["zoom"].toDouble()-1.16)<1e-6);
+        CHECK(stabOpts["mode"].toString()=="Similarity");
+        CHECK(qAbs(stabOpts["croppingRatio"].toDouble()-(1.0-1.0/1.16))<1e-6);
+        CHECK(qAbs(stabOpts["smooth"].toDouble()-0.54)<1e-6);
+        CHECK(qAbs(stabOpts["strength"].toDouble()-0.92)<1e-6);
+    }
+
+    // 2. Strong 128% tier + Codex CLI reusing cached motion immediately across both split clips:
+    CHECK(m->setup("claude",false).isEmpty());
+    m->setSmartZoomTier(128);
+    CHECK(m->smartZoomTier()==128);
+    m->setLastTab("codex");
+    CHECK(m->setup("codex",true).isEmpty());
+    CHECK(m->connectedClientName()=="ChatGPT");
+    CHECK(m->smartStabilize().isEmpty());
+    CHECK(QTest::qWaitFor([&]{return !m->smartRunning();},30000));
+    CHECK(m->smartError().isEmpty() && m->smartNote().startsWith("ChatGPT (Strong): "));
+    for (auto entry:ed->clips()) {
+        CHECK(qAbs(entry.toMap()["stabilization"].toMap()["zoom"].toDouble()-1.28)<1e-6);
+    }
+    // Single undo step reverts both clips cleanly back to the 116% tier:
+    ed->action("Undo",0);
+    for (auto entry:ed->clips()) {
+        CHECK(qAbs(entry.toMap()["stabilization"].toMap()["zoom"].toDouble()-1.16)<1e-6);
+    }
+
+    // 3. Light 108% tier + External desktop MCP client handoff (Antigravity):
+    CHECK(m->setup("codex",false).isEmpty());
+    m->setSmartZoomTier(108);
+    CHECK(m->smartZoomTier()==108);
+    m->setLastTab("antigravity");
+    CHECK(m->setup("antigravity",true).isEmpty());
+    int beforeLaunches=readFile(log).count("opened");
+    CHECK(m->smartStabilize().isEmpty());
+    CHECK(!m->smartRunning() && m->smartError().isEmpty());
+    CHECK(QTest::qWaitFor([&]{return readFile(log).count("opened")==beforeLaunches+1;},5000));
+    CHECK(QGuiApplication::clipboard()->text().contains("108% Zoom") &&
+          QGuiApplication::clipboard()->text().contains("motion_profile:") &&
+          QGuiApplication::clipboard()->text().contains("look_at_media"));
+    CHECK(m->smartNote().contains("Antigravity (Light)"));
     return 0;
 }

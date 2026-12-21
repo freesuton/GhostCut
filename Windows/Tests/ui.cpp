@@ -169,7 +169,18 @@ int main(int argc,char**argv) {
     };
     drag(mid,mid+QPoint(60,0));
     CHECK(editor.clips()[0].toMap()["start"].toInt()>18);
+    CHECK(find("stabilizeTabAI") && find("stabilizeTabManual") && find("stabilizeTabAI")->isVisible());
+    CHECK(find("stabilizeTabAI")->x() < find("stabilizeTabManual")->x());
+    CHECK(find("smartStabilize") && find("smartStabilize")->isVisible());
+    CHECK(find("smartZoom108") && find("smartZoom116") && find("smartZoom128"));
+    CHECK(!find("stabilize")->isVisible());
+    QMetaObject::invokeMethod(find("stabilizeTabManual"),"clicked");
+    QTest::qWait(60);
     CHECK(find("stabilize") && find("stabilize")->isVisible());
+    CHECK(!find("smartStabilize")->isVisible());
+    QMetaObject::invokeMethod(find("stabilizeTabAI"),"clicked");
+    QTest::qWait(60);
+    CHECK(find("smartStabilize")->isVisible());
     // Audio Separation was removed from Inspector and kept strictly on right-clicking an audio clip.
     CHECK(!find("separate_voice"));
     if(editor.analysis()["sound"].toBool()){

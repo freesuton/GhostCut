@@ -40,10 +40,16 @@ enum StabilizationTools {
     static func summary(_ c: Clip, project: Project) -> [String:Any] {
         guard let s = c.stabilization else { return ["analyzed":false] }
         let options = s.settings ?? .init(mode:.translation)
-        return ["analyzed":true, "enabled":s.enabled, "covered":s.covers(c,length:project.asset(c.assetID)?.duration),
-                "source_start":s.start, "source_end":s.end, "zoom_factor":s.zoom, "mode":options.mode.rawValue,
-                "camera_lock":options.cameraLock, "zoom":options.autoZoom, "smooth":options.smooth,
-                "strength":options.strength,"cropping_ratio":options.croppingRatio,"optimize_path":options.optimizePath ?? true]
+        var out: [String:Any] = [
+            "analyzed":true, "enabled":s.enabled, "covered":s.covers(c,length:project.asset(c.assetID)?.duration),
+            "source_start":s.start, "source_end":s.end, "zoom_factor":s.zoom, "mode":options.mode.rawValue,
+            "camera_lock":options.cameraLock, "zoom":options.autoZoom, "smooth":options.smooth,
+            "strength":options.strength,"cropping_ratio":options.croppingRatio,"optimize_path":options.optimizePath ?? true
+        ]
+        if let motion = s.motion {
+            out["motion_profile"] = motion.profile().dictionary
+        }
+        return out
     }
 
     static func call(_ name:String, _ args:[String:Any], model:EditorModel) throws -> [String:Any] {
