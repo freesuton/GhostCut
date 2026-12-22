@@ -111,3 +111,10 @@ Invoke-CodeSign $installer
 $sha = (Get-FileHash $installer -Algorithm SHA256).Hash
 Set-Content -LiteralPath "$installer.sha256" -Value "$sha  $(Split-Path $installer -Leaf)" -Encoding Ascii
 Get-FileHash $installer -Algorithm SHA256
+$portable = "$build/GhostCut-$version-win-x64.zip"
+if (Test-Path $portable) { Remove-Item -LiteralPath $portable -Force }
+python -c "import pathlib, sys, zipfile; src, out, root_name = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]; files = sorted(p for p in src.rglob('*') if p.is_file()); zf = zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6); [zf.write(p, f'{root_name}/{p.relative_to(src).as_posix()}') for p in files]; zf.close(); bad = zipfile.ZipFile(out, 'r').testzip(); assert bad is None, f'Bad zip entry: {bad}'" "$stage" "$portable" "GhostCut-$version"
+Assert-NativeSuccess
+$portableSha = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLower()
+Set-Content -LiteralPath "$portable.sha256" -Value "$portableSha  $(Split-Path $portable -Leaf)" -Encoding Ascii
+Get-FileHash $portable -Algorithm SHA256
