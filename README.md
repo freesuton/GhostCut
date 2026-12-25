@@ -8,6 +8,17 @@ GhostCut has the pro editing tools you need: stabilization, voice and background
 
 Because it's open source, you can download the Xcode project and add, remove, or modify any feature to fit your workflow.
 
+## Installation
+
+Download the latest release from [GitHub Releases](https://github.com/freesuton/GhostCut/releases/latest).
+
+- **Mac**: open the DMG and drag GhostCut to Applications. The app takes about 220 MB, most of it the offline audio separation model.
+- **Windows 11 (x64)**: run `GhostCut-<version>-x64-Setup.exe`, or unzip `GhostCut-<version>-win-x64.zip` to use it without installing. The Windows version has most of the Mac editor's features, but not all. See the [Windows notes](Windows/README.md) for the differences.
+
+GhostCut checks for updates each time it opens. To check yourself, choose **GhostCut › Check for Updates…** on Mac or **File › Check for Updates…** on Windows.
+
+## Demo
+
 https://github.com/user-attachments/assets/5a52dfb3-39ca-441f-99ae-ff9f4c38981a
 
 The one-minute demo covers connecting an AI app, importing, asking for a cut, stabilization off and on, and separating a voice from its background.
@@ -21,15 +32,6 @@ The one-minute demo covers connecting an AI app, importing, asking for a cut, st
 - **Audio Separation in the clip menu**: right-click a sound clip to keep just the voice or just the background.
 - **Update checks at every launch**, on Mac and Windows.
 - **GhostCut for Windows** now shares the Mac version number.
-
-## Installation
-
-Download the latest release from [GitHub Releases](https://github.com/freesuton/GhostCut/releases/latest).
-
-- **Mac**: open the DMG and drag GhostCut to Applications. The app takes about 220 MB, most of it the offline audio separation model.
-- **Windows 11 (x64)**: run `GhostCut-<version>-x64-Setup.exe`, or unzip `GhostCut-<version>-win-x64.zip` to use it without installing. The Windows version has most of the Mac editor's features, but not all. See the [Windows notes](Windows/README.md) for the differences.
-
-GhostCut checks for updates each time it opens. To check yourself, choose **GhostCut › Check for Updates…** on Mac or **File › Check for Updates…** on Windows.
 
 ## Features
 
