@@ -8,11 +8,11 @@ GhostCut has the pro editing tools you need: stabilization, voice and background
 
 Because it's open source, you can download the Xcode project and add, remove, or modify any feature to fit your workflow.
 
-[![GhostCut demo: connecting an AI app, importing clips, asking for a travel video, and Claude building the timeline](docs/demo-preview.webp)](docs/demo.mp4)
+https://github.com/user-attachments/assets/5a52dfb3-39ca-441f-99ae-ff9f4c38981a
 
-**[▶ Watch the full demo with sound](docs/demo.mp4)** (1 minute). It covers connecting an AI app, importing, asking for a cut, stabilization off and on, and separating a voice from its background.
+The one-minute demo covers connecting an AI app, importing, asking for a cut, stabilization off and on, and separating a voice from its background.
 
-<sub>The preview is silent and plays at double speed. Some steps in the demo are shortened or slowed down. Shaky clips: test videos from the [GaVS project](https://sinoyou.github.io/gavs), trimmed and stabilized. Ranger: "Lava Safe Tips", National Park Service, trimmed, sound separated.</sub>
+<sub>Some steps in the demo are shortened or slowed down. Shaky clips: test videos from the [GaVS project](https://sinoyou.github.io/gavs), trimmed and stabilized. Ranger: "Lava Safe Tips", National Park Service, trimmed, sound separated.</sub>
 
 ## What's new in 1.4.0
 
