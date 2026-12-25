@@ -1,6 +1,14 @@
 # GhostCut stabilization
 
-Select a timeline video clip, playing forwards or backwards. In the inspector, open **Stabilization**, choose a mode and click **Stabilize**. The analysis runs locally. Switching modes on a newly analyzed clip reuses the tracked motion. Reanalyze an older clip once to add missing perspective data.
+Select a timeline video clip, playing forwards or backwards. In the inspector, open **Stabilization** and pick a tab.
+
+## AI Smart
+
+Choose **Light** (108% zoom), **Balanced** (116%) or **Strong** (128%), then click the AI Stabilize button. GhostCut measures the motion locally. A connected AI app then looks at frames from the shot and chooses the mode, smoothing and strength, with strength keys where the shot needs them. Several selected clips share the same zoom and change in one undo step. This needs an AI app connected in Settings › Magic, and frames from the shot go to that app.
+
+## Manual
+
+Choose a mode and click **Stabilize**. The analysis runs locally. Switching modes on a newly analyzed clip reuses the tracked motion. Reanalyze an older clip once to add missing perspective data.
 
 - **Translation** compensates horizontal and vertical shifts.
 - **Similarity** also compensates roll and uniform scale. Start here for handheld footage.
@@ -8,7 +16,7 @@ Select a timeline video clip, playing forwards or backwards. In the inspector, o
 - **Optimize path (L1)** refines the time-weighted trajectory using iteratively reweighted least squares on velocity, acceleration and jerk. The velocity penalty relaxes during pans. Repeated loss of background support can bypass this refinement. Corrections taper across tracking gaps.
 - **Camera Lock** targets a fixed pose within each tracked section. Crop limits can prevent a perfect lock.
 - **Zoom** fits the transformed frame. With optimization enabled, a constant framing offset of up to 1.5% per axis can reduce the zoom needed across the shot. Disabling Zoom can expose edges.
-- **Cropping Ratio** increases the minimum retained linear frame fraction from 70% to 100%. At the upper limit, stabilization can be greatly reduced.
+- **Cropping Ratio** sets how much of the frame's width and height the correction may crop. Higher values allow more zoom and stronger stabilization. At 0 nothing is cropped, so there is little room to stabilize. At least 25% of each dimension is always kept.
 - **Smooth** sets the trajectory time window. **Strength** blends in the correction. Slider changes take effect on release.
 
 Use the eye to compare with the source. Trimming an enabled clip prompts for a fresh analysis. Declining preserves the old results and pauses stabilization when the new range extends outside the analysis.
