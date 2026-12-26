@@ -194,7 +194,7 @@ bool Workspace::open(QUrl url) {
     return true;
 }
 
-void Workspace::handle(const QList<QUrl>& urls) {
+void Workspace::handle(const QList<QUrl>& urls,QString targetFolder) {
     QList<QUrl> media,folders;
     for (auto url:urls) {
         QFileInfo file(url.toLocalFile());
@@ -204,7 +204,7 @@ void Workspace::handle(const QList<QUrl>& urls) {
     }
     if ((!folders.empty() || !media.empty()) && current->restricted()) newTab();
     for (auto url:folders) current->importFolder(url);
-    if (!media.empty()) current->importFiles(media);
+    if (!media.empty()) current->importFiles(media,targetFolder);
 }
 
 bool Workspace::saveTo(Tab& t,const QString& path) {

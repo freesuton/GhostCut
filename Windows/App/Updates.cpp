@@ -182,7 +182,8 @@ Updates::ReleaseInfo Updates::parseGitHubRelease(const QByteArray& json) {
             const auto asset = item.toObject();
             const auto name = asset.value(QStringLiteral("name")).toString();
             const auto dl = asset.value(QStringLiteral("browser_download_url")).toString().trimmed();
-            if (name.endsWith(QStringLiteral("-x64-Setup.exe"), Qt::CaseInsensitive) && isSafeUpdateUrl(QUrl(dl))) {
+            if ((name.endsWith(QStringLiteral("-x64-Setup.exe"), Qt::CaseInsensitive) ||
+                 name.endsWith(QStringLiteral("-win-x64.zip"), Qt::CaseInsensitive)) && isSafeUpdateUrl(QUrl(dl))) {
                 url = dl;
                 break;
             }

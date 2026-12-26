@@ -15,7 +15,17 @@ Rectangle {
     readonly property int selectedCount:new Set(editor.clips.filter(c=>c.selected).map(c=>c.linkId||c.id)).size
     property int contextLane:0
     property int contextFrame:-1
+    property var contextMarker:null
+    property int contextMarkerFrame:-1
+    readonly property var markerColorNames:["Red","Yellow","Green","Blue","Purple","White"]
     readonly property var contextTrack:editor.tracks.find(t=>t.lane===contextLane)
+    function openMarkerMenu(mark,frame) {
+        if (editor.restricted) return
+        contextMarker=mark
+        contextMarkerFrame=Math.max(0,frame)
+        if (mark) markerItemMenu.popup()
+        else markerLaneMenu.popup()
+    }
     function trackMenu(lane,frame) {
         if (editor.restricted) return
         contextLane=lane;contextFrame=frame
@@ -89,10 +99,15 @@ Rectangle {
         body.contentY=Math.max(-body.topMargin,Math.min(body.contentHeight+body.bottomMargin-body.height,y))
     }
     function locate(x) { forceActiveFocus();appRoot.seek(Math.round(x/scaleX),true) }
-    function addMarker() {
-        const mark=editor.markers.find(m=>m.frame===appRoot.frame)
-        if (mark) markerBox.edit(mark)
-        else editor.action("Marker",appRoot.frame)
+    function addMarker(openEditor,atFrame) {
+        const f=atFrame===undefined?appRoot.frame:Math.max(0,atFrame)
+        let mark=editor.markers.find(m=>m.frame===f)
+        if (mark) { markerBox.edit(mark); return }
+        editor.action("Marker",f)
+        if (openEditor) {
+            mark=editor.markers.find(m=>m.frame===f)
+            if (mark) markerBox.edit(mark)
+        }
     }
     function endSkim() {
         if (skimAt>=0 && !appRoot.playing) appRoot.scrub(appRoot.frame,false)
@@ -122,6 +137,7 @@ Rectangle {
         }
         Tool {text:"Split";enabled:!editor.restricted;flatStyle:true;hint:"Split at Playhead "+appRoot.hint("split");onClicked:timeline.appRoot.command(text)}
         Tool {text:"Delete";flatStyle:true;enabled:editor.selected>0 && !editor.restricted;onClicked:timeline.appRoot.command(text)}
+        Tool {objectName:"addMarkerButton";iconName:"flag";iconSize:12;text:"Marker";enabled:!editor.restricted;flatStyle:true;hint:"Add Marker "+appRoot.hint("addMarker");onClicked:timeline.addMarker(true)}
         Item {Layout.fillWidth:true}
         Repeater {
             model:Mac.modes
@@ -246,6 +262,19 @@ Rectangle {
                     }
                 }
             }
+            MouseArea {
+                objectName:"markerLane"
+                anchors.left:parent.left;anchors.right:parent.right;y:0;height:Mac.markerRow
+                acceptedButtons:Qt.LeftButton|Qt.RightButton
+                onClicked:e=>{
+                    if (e.button===Qt.RightButton)
+                        timeline.openMarkerMenu(null,Math.round((e.x+body.contentX)/timeline.scaleX))
+                }
+                onDoubleClicked:e=>{
+                    if (e.button===Qt.LeftButton && !editor.restricted)
+                        timeline.addMarker(true,Math.round((e.x+body.contentX)/timeline.scaleX))
+                }
+            }
             Repeater {
                 model:editor.markers
                 Item {
@@ -255,7 +284,14 @@ Rectangle {
                     Rectangle {x:0;y:4;height:15;width:1;color:timeline.colors[flag.modelData.color]}
                     Rectangle {x:0;y:4;height:8;width:8;color:timeline.colors[flag.modelData.color]}
                     Text {id:title;x:11;y:4;color:uiTheme.text;font.pixelSize:10;font.weight:Font.Bold;text:flag.modelData.name}
-                    MouseArea {anchors.fill:parent;onDoubleClicked:markerBox.edit(flag.modelData)}
+                    MouseArea {
+                        anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
+                        onClicked:e=>{
+                            if (e.button===Qt.RightButton) timeline.openMarkerMenu(flag.modelData,flag.modelData.frame)
+                            else timeline.appRoot.seek(flag.modelData.frame,true)
+                        }
+                        onDoubleClicked:e=>{if(e.button===Qt.LeftButton) markerBox.edit(flag.modelData)}
+                    }
                 }
             }
             Rectangle {
@@ -272,8 +308,13 @@ Rectangle {
             }
             MouseArea {
                 anchors.fill:parent;anchors.topMargin:Mac.markerRow
-                onPressed:e=>timeline.locate(e.x+body.contentX)
-                onPositionChanged:e=>{if(pressed) timeline.locate(e.x+body.contentX)}
+                acceptedButtons:Qt.LeftButton|Qt.RightButton
+                onPressed:e=>{
+                    if (e.button===Qt.RightButton)
+                        timeline.openMarkerMenu(null,Math.round((e.x+body.contentX)/timeline.scaleX))
+                    else timeline.locate(e.x+body.contentX)
+                }
+                onPositionChanged:e=>{if(pressed && (e.buttons&Qt.LeftButton)) timeline.locate(e.x+body.contentX)}
             }
             Repeater {
                 model:2
@@ -701,8 +742,52 @@ Rectangle {
         MenuItem {text:"Delete";onTriggered:timeline.appRoot.command("Delete")}
         MenuItem {text:"Ripple Delete";onTriggered:timeline.appRoot.command("Ripple delete")}
     }
+    Menu {
+        id:markerItemMenu;objectName:"markerItemMenu"
+        MenuItem {
+            text:"Edit Marker…"
+            onTriggered:if(timeline.contextMarker) markerBox.edit(timeline.contextMarker)
+        }
+        Menu {
+            title:"Color"
+            Repeater {
+                model:timeline.markerColorNames
+                MenuItem {
+                    required property int index;required property string modelData
+                    text:modelData;checkable:true;checked:!!timeline.contextMarker && timeline.contextMarker.color===index
+                    onTriggered:if(timeline.contextMarker) editor.updateMarker(timeline.contextMarker.frame,timeline.contextMarker.frame,timeline.contextMarker.name,index)
+                }
+            }
+        }
+        MenuItem {
+            text:"Delete Marker"
+            onTriggered:if(timeline.contextMarker) editor.updateMarker(timeline.contextMarker.frame,-1,"",0)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text:"Clear All Markers"
+            onTriggered:editor.clearMarkers()
+        }
+    }
+    Menu {
+        id:markerLaneMenu;objectName:"markerLaneMenu"
+        MenuItem {
+            text:"Add Marker Here"
+            onTriggered:timeline.addMarker(true,timeline.contextMarkerFrame)
+        }
+        MenuItem {
+            text:"Add Marker at Playhead"
+            visible:timeline.contextMarkerFrame!==timeline.appRoot.frame;height:visible?implicitHeight:0
+            onTriggered:timeline.addMarker(true)
+        }
+        MenuSeparator {visible:editor.markers.length>0;height:visible?implicitHeight:0}
+        MenuItem {
+            text:"Clear All Markers";visible:editor.markers.length>0;height:visible?implicitHeight:0
+            onTriggered:editor.clearMarkers()
+        }
+    }
     Dialog {
-        id:markerBox;title:"Marker";modal:true;anchors.centerIn:Overlay.overlay;width:310
+        id:markerBox;objectName:"markerBox";title:"Marker";modal:true;anchors.centerIn:Overlay.overlay;width:310
         property int at
         property int shade
         function edit(mark){at=mark.frame;shade=mark.color;label.text=mark.name;open();label.forceActiveFocus();label.selectAll()}

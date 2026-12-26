@@ -125,6 +125,32 @@ int main(int argc,char**argv) {
     CHECK(!window->property("skim").toBool() && window->property("snap").toBool());
     CHECK(find("modeStrip") && find("modeSnap") && find("modeSticky") && find("modeSkim") && find("modeAudio"));
     CHECK(find("clipMenuButton") && find("markMenuButton") && find("viewMenuButton"));
+    // Virtual folders in Media list: header button, create dialog, open/back navigation, undo cleanup.
+    auto* newFolderBtn=find("newFolderButton");
+    CHECK(newFolderBtn && newFolderBtn->isVisible() && newFolderBtn->isEnabled());
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,newFolderBtn->mapToScene(newFolderBtn->boundingRect().center()).toPoint());
+    QTest::qWait(100);
+    auto* folderDlg=window->findChild<QObject*>("folderNameDialog");
+    auto* folderField=find("folderNameField");
+    CHECK(folderDlg && folderDlg->property("visible").toBool() && folderField && folderField->property("text").toString()=="Untitled Folder");
+    folderField->setProperty("text","B-Roll");
+    QMetaObject::invokeMethod(folderDlg,"accept");
+    QTest::qWait(100);
+    CHECK(editor.virtualFolders().size()==1 && editor.virtualFolders().first().toMap()["name"].toString()=="B-Roll");
+    auto* folderCard=find("folder0");
+    CHECK(folderCard && folderCard->isVisible());
+    const auto binPath=editor.virtualFolders().first().toMap()["path"].toString();
+    QMetaObject::invokeMethod(window,"browse",Q_ARG(QVariant,binPath));
+    QTest::qWait(80);
+    CHECK(window->property("folder").toString()==binPath);
+    auto* backBtn=find("mediaBackButton");
+    CHECK(backBtn && backBtn->isVisible());
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,backBtn->mapToScene(backBtn->boundingRect().center()).toPoint());
+    QTest::qWait(80);
+    CHECK(window->property("folder").toString().isEmpty());
+    editor.action("Undo",0);
+    QTest::qWait(80);
+    CHECK(editor.virtualFolders().isEmpty());
     editor.importFiles({QUrl::fromLocalFile(input)});
     CHECK(QTest::qWaitFor([&]{return editor.assets().size()==1;},5000));
     QTest::qWait(120);
@@ -133,6 +159,36 @@ int main(int argc,char**argv) {
     QTest::keyClick(window,Qt::Key_Escape);
     QTest::qWait(140);
     CHECK(editor.matchPending()<0);
+    // Drag media card directly into a virtual folder, verify it moves inside, then drag back out via header & clean up.
+    {
+        const auto binPath=editor.createFolder("DragTarget");
+        QTest::qWait(100);
+        auto* fCard=find("folder0");
+        auto* mCard=find("card0");
+        CHECK(fCard && mCard);
+        auto fromPt=mCard->mapToScene(QPointF(mCard->width()/2,mCard->height()/2)).toPoint();
+        auto toPt=fCard->mapToScene(QPointF(fCard->width()/2,fCard->height()/2)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,fromPt);
+        for (int i=1;i<=8;++i) QTest::mouseMove(window,fromPt+(toPt-fromPt)*i/8,15);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,toPt);
+        CHECK(QTest::qWaitFor([&]{return editor.folderFor(0)==binPath;},2000));
+        // Open folder and drag media back onto the Back header to return to top-level Media.
+        QMetaObject::invokeMethod(window,"browse",Q_ARG(QVariant,binPath));
+        QTest::qWait(100);
+        auto* innerCard=find("card0");
+        auto* backBtn=find("mediaBackButton");
+        CHECK(innerCard && backBtn);
+        auto innerPt=innerCard->mapToScene(QPointF(innerCard->width()/2,innerCard->height()/2)).toPoint();
+        auto hdrPt=backBtn->mapToScene(QPointF(backBtn->width()/2,backBtn->height()/2)).toPoint();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,innerPt);
+        for (int i=1;i<=8;++i) QTest::mouseMove(window,innerPt+(hdrPt-innerPt)*i/8,15);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,hdrPt);
+        CHECK(QTest::qWaitFor([&]{return editor.folderFor(0).isEmpty();},2000));
+        QMetaObject::invokeMethod(window,"browse",Q_ARG(QVariant,QString()));
+        editor.removeMedia(-1,binPath);
+        QTest::qWait(100);
+        CHECK(editor.virtualFolders().isEmpty() && editor.folderFor(0).isEmpty());
+    }
     auto* card=item(window->contentItem(),"card0");
     CHECK(card);
     auto pos=card->mapToScene(QPointF(card->width()-10,10)).toPoint();
@@ -230,6 +286,24 @@ int main(int argc,char**argv) {
     QTest::keyClick(window,Qt::Key_Escape);
     QTest::qWait(100);
     QTest::keyClick(window,Qt::Key_Escape);
+    {
+        auto* markerBtn=find("addMarkerButton");
+        auto* lane=find("markerLane");
+        CHECK(markerBtn && lane);
+        QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,lane->mapToScene(QPointF(220,10)).toPoint());
+        CHECK(QTest::qWaitFor([&]{return editor.markers().size()==2;},1500));
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTest::qWait(80);
+        // Clicking the toolbar Marker button at the existing marker frame opens the editor without duplicating.
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,markerBtn->mapToScene(QPointF(markerBtn->width()/2,markerBtn->height()/2)).toPoint());
+        QTest::qWait(80);
+        CHECK(editor.markers().size()==2);
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTest::qWait(80);
+        // Undo the extra marker so subsequent checks start from the single-marker baseline.
+        QTest::keyClick(window,Qt::Key_Z,Qt::ControlModifier);
+        CHECK(QTest::qWaitFor([&]{return editor.markers().size()==1;},1500));
+    }
     QTest::mouseMove(window,card->mapToScene(QPointF(40,30)).toPoint());
     QTest::qWait(100);
     CHECK(window->property("frame").toInt()==saved);

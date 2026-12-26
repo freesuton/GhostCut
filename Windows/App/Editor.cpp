@@ -40,13 +40,14 @@ Editor::Editor() {
     for (QProcess* p : {&probeJob,&exportJob}) {
         connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError error){
             if (error!=QProcess::FailedToStart) return;
-            if (p==&probeJob) {pending.clear();agentImports.clear();}
+            if (p==&probeJob) {pending.clear();importBins.clear();agentImports.clear();}
             if (p==&exportJob) finishExport(false);
             notify("Cannot start "+QFileInfo(p->program()).fileName()+" · check installation");
         });
     }
     connect(&probeJob,&QProcess::finished,this,[this](int code,QProcess::ExitStatus result){
         const auto path=pending.dequeue();
+        const auto targetBin=importBins.take(path);
         const bool offerMatch=!agentImports.remove(path);
         auto a=media::probe(path,probeJob.readAllStandardOutput());
         const auto error=probeJob.readAllStandardError();
@@ -57,6 +58,12 @@ Editor::Editor() {
             a.metadata["id"]=Project::uuid();
             a.frames=std::max(1,int(a.metadata["duration"].toDouble()*fps()+1e-6));
             library.append(a);
+            if (!targetBin.isEmpty()) {
+                const auto bid=targetBin.toStdString();
+                const auto& bins=timeline.state().bins;
+                if (std::any_of(bins.begin(),bins.end(),[&](const auto& b){return b.id==bid;}))
+                    timeline.assignAssetBin(index,bid);
+            }
             emit assetsChanged();
             emit imported(index);
             if (offerMatch && a.video && !a.still && !settingsLocked() && a.metadata["width"].toInt()>0 && a.metadata["height"].toInt()>0) {
@@ -213,8 +220,15 @@ QVariantList Editor::tracks() const {
     return result;
 }
 
-void Editor::importFiles(const QList<QUrl>& urls) {
+void Editor::importFiles(const QList<QUrl>& urls,QString targetFolder) {
     if (restricted()) return;
+    QString targetBin;
+    if (targetFolder.startsWith("bin:")) {
+        auto id=targetFolder.mid(4).toStdString();
+        const auto& bins=timeline.state().bins;
+        if (std::any_of(bins.begin(),bins.end(),[&](const auto& b){return b.id==id;}))
+            targetBin=QString::fromStdString(id);
+    }
     auto restored=timeline.state();
     if (!restored.removedAssets.empty()) {
         for (auto url:urls) if (url.isLocalFile()) {
@@ -225,8 +239,11 @@ void Editor::importFiles(const QList<QUrl>& urls) {
     const bool start=pending.empty();
     for (auto& url : urls)
         if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile() && !pending.contains(url.toLocalFile()) &&
-            std::none_of(library.begin(),library.end(),[&](auto& a){ return a.path==url.toLocalFile(); }))
-            pending.enqueue(url.toLocalFile());
+            std::none_of(library.begin(),library.end(),[&](auto& a){ return a.path==url.toLocalFile(); })) {
+            const auto file=url.toLocalFile();
+            pending.enqueue(file);
+            if (!targetBin.isEmpty()) importBins[file]=targetBin;
+        }
     if (start) {emit assetsChanged();nextImport();}
 }
 
@@ -377,7 +394,8 @@ void Editor::action(const QString& name,int frame) {
     if (name=="Undo") ok=timeline.undo();
     if (name=="Redo") ok=timeline.redo();
     if (!ok) { notify(name=="Link"?"Select aligned audio and video of equal duration":"No applicable edit · "+name);return; }
-    if (previous.removedAssets!=timeline.state().removedAssets || previous.removedFolders!=timeline.state().removedFolders)
+    if (previous.removedAssets!=timeline.state().removedAssets || previous.removedFolders!=timeline.state().removedFolders
+        || previous.bins!=timeline.state().bins || previous.assetBins!=timeline.state().assetBins)
         emit assetsChanged();
     auto& current=timeline.state().clips;
     if (previous.rate!=fps()) refreshRate(previous.rate);

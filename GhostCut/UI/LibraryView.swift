@@ -71,6 +71,7 @@ struct LibraryView: View {
         let shown = shown(searching ? (folder.map { tree.assets(under: $0, of: model.project.assets) } ?? model.project.assets)
                                     : tree.assets(in: folder, of: model.project.assets))
         let folders = searching ? [] : tree.folders(in: folder)
+        let canAddFolder = folder == nil || tree.isVirtual(folder!)
         let missingRoot = folder.flatMap { tree.root(of: $0) }.flatMap { MediaFolder.isFolder($0.path) ? nil : $0 }
         /// Where an item found by searching is, when that's not the folder open.
         func place(_ a: MediaAsset) -> String? {
@@ -78,10 +79,10 @@ struct LibraryView: View {
             return tree.label(at)
         }
         return VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 // In a folder: back, and the way down to it, in place of the title.
                 if let folder {
-                    MediaTitle(model: model, tree: tree, folder: folder)
+                    MediaTitle(model: model, tree: tree, folder: folder, dropHover: model.mediaDropHoverKey == "__back__")
                 } else {
                     Text("MEDIA")
                         .font(Theme.label())
@@ -92,6 +93,11 @@ struct LibraryView: View {
                     ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14, height: 14)
                 }
                 Spacer()
+                IconButton(symbol: "folder.badge.plus", size: 26,
+                           help: canAddFolder ? "New Folder" : "Disk-linked folders mirror your drive") {
+                    promptNewFolder(model: model, in: folder)
+                }
+                .disabled(!canAddFolder)
                 AddButton(model: model, symbol: "textformat", payload: .text, help: "Text: click to add at the playhead, or drag to the timeline")
                 AddButton(model: model, symbol: "solid", payload: .solid, help: "Solid: click to add at the playhead, or drag to the timeline")
                 IconButton(symbol: "square.and.arrow.down", size: 26, help: "Import Media (⌘I)") { model.showImportPanel() }
@@ -101,12 +107,12 @@ struct LibraryView: View {
             .frame(height: 44)
             .contentShape(Rectangle())
             // Right-click: the header buttons' actions in words, and how the list looks.
-            .contextMenu { panelMenu }
+            .contextMenu { panelMenu(folder: folder, canAddFolder: canAddFolder) }
 
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if model.project.assets.isEmpty && folders.isEmpty && model.incomingFiles.isEmpty {
+                    if folder == nil && model.project.assets.isEmpty && folders.isEmpty && model.incomingFiles.isEmpty {
                         SearchField(text: $search)
                         Text("Imported media\nappears here")
                             .font(.system(size: 11.5))
@@ -125,7 +131,7 @@ struct LibraryView: View {
                         if layout == .thumbnails {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8, alignment: .top)], spacing: 10) {
                                 ForEach(folders, id: \.self) { f in
-                                    FolderTile(model: model, tree: tree, folder: f, picked: model.folderSelection.contains(f), pickedCount: pickedCount, clearSearch: { search = "" })
+                                    FolderTile(model: model, tree: tree, folder: f, picked: model.folderSelection.contains(f), pickedCount: pickedCount, dropHover: model.mediaDropHoverKey == f, clearSearch: { search = "" })
                                         .id(MediaPick.folder(f))
                                         .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                 }
@@ -149,7 +155,7 @@ struct LibraryView: View {
                         } else {
                             VStack(spacing: 3) {
                                 ForEach(folders, id: \.self) { f in
-                                    FolderRow(model: model, tree: tree, folder: f, thumbWidth: thumbWidth, picked: model.folderSelection.contains(f), pickedCount: pickedCount, clearSearch: { search = "" })
+                                    FolderRow(model: model, tree: tree, folder: f, thumbWidth: thumbWidth, picked: model.folderSelection.contains(f), pickedCount: pickedCount, dropHover: model.mediaDropHoverKey == f, clearSearch: { search = "" })
                                         .id(MediaPick.folder(f))
                                         .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                 }
@@ -171,10 +177,13 @@ struct LibraryView: View {
                                 }
                             }
                         }
-                        if shown.isEmpty && folders.isEmpty && (model.incomingFiles.isEmpty || searching) {
-                            Text(search.contains("\"") || search.contains("“") ? "Nothing says \(search)" : "No media matches “\(search)”")
+                        if shown.isEmpty && folders.isEmpty && (model.incomingFiles.isEmpty || searching || folder != nil) {
+                            Text(searching
+                                 ? (search.contains("\"") || search.contains("“") ? "Nothing says \(search)" : "No media matches “\(search)”")
+                                 : "Empty folder\nDrop media here or click Import")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Theme.textFaint)
+                                .multilineTextAlignment(.center)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 8)
                         }
@@ -191,10 +200,11 @@ struct LibraryView: View {
                     model.incomingSelection = []
                 })
             }
-            // The part of the list on screen, for Magic's scans.
+            // The part of the list on screen, for Magic's scans and folder drop clipping.
             .background(MagicAnchor(key: "libraryList"))
+            .background(MediaListClipAnchor(model: model))
             // The same menu on the space around the items (each item keeps its own).
-            .contextMenu { panelMenu }
+            .contextMenu { panelMenu(folder: folder, canAddFolder: canAddFolder) }
             // Just imported: scrolled into view (after the folder it's in has opened and drawn).
             .onChange(of: model.mediaReveal) { _, reveal in
                 guard let reveal else { return }
@@ -232,15 +242,19 @@ struct LibraryView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            loadURLs(providers) { model.importFiles($0) }
+            let targetBin = folder.flatMap(MediaBin.id(from:))
+            loadURLs(providers) { model.importFiles($0, intoBin: targetBin) }
             return true
         }
     }
 }
 
 extension LibraryView {
-    /// The Media panel's own menu: add a text or solid at the playhead, import, and List or Thumbnails.
-    @ViewBuilder var panelMenu: some View {
+    /// The Media panel's own menu: new folder, add a text or solid at the playhead, import, and List or Thumbnails.
+    @ViewBuilder func panelMenu(folder: String?, canAddFolder: Bool) -> some View {
+        Button("New Folder…") { promptNewFolder(model: model, in: folder) }
+            .disabled(!canAddFolder)
+        Divider()
         Button("Add Text") { model.addAtPlayhead(.text) }
         Button("Add Solid") { model.addAtPlayhead(.solid) }
         Button("Import Media…") { model.showImportPanel() }
@@ -250,6 +264,122 @@ extension LibraryView {
             ForEach(MediaLayout.allCases) { Text($0.name).tag($0) }
         }
         .pickerStyle(.inline)
+    }
+}
+
+@MainActor
+private func promptFolderName(title: String, confirm: String, initial: String) -> String? {
+    let alert = GhostCutAlert()
+    alert.messageText = title
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+    field.stringValue = initial
+    field.placeholderString = "Folder Name"
+    field.isBezeled = true
+    field.bezelStyle = .roundedBezel
+    alert.accessoryView = field
+    alert.addButton(withTitle: confirm)
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    field.selectText(nil)
+    guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+    let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    return name.isEmpty ? nil : name
+}
+
+@MainActor
+private func promptNewFolder(model: EditorModel, in parentFolder: String?, moving assetIDs: Set<UUID> = []) {
+    let parentID = parentFolder.flatMap(MediaBin.id(from:))
+    let initial = model.nextVirtualFolderName(in: parentID)
+    let title = assetIDs.isEmpty ? "New Folder" : "New Folder with Selection"
+    guard let name = promptFolderName(title: title, confirm: "Create", initial: initial) else { return }
+    model.createVirtualFolder(named: name, in: parentFolder, moving: assetIDs)
+}
+
+@MainActor
+private func promptRenameFolder(model: EditorModel, bin: MediaBin) {
+    guard let name = promptFolderName(title: "Rename Folder", confirm: "Rename", initial: bin.name) else { return }
+    model.renameVirtualFolder(bin.id, to: name)
+}
+
+/// Zero-hit-test anchor registering a virtual folder (or Back header) rect with `EditorModel` so
+/// AppKit's window-level `WindowDropCatcher` routes internal media drags and Finder file drops cleanly.
+private struct MediaDropAnchor: NSViewRepresentable {
+    let model: EditorModel
+    let key: String
+    let target: String?
+    var clipToList = true
+
+    func makeNSView(context: Context) -> AnchorView {
+        let v = AnchorView()
+        v.configure(model: model, key: key, target: target, clipToList: clipToList)
+        return v
+    }
+
+    func updateNSView(_ v: AnchorView, context: Context) {
+        v.configure(model: model, key: key, target: target, clipToList: clipToList)
+    }
+
+    static func dismantleNSView(_ v: AnchorView, coordinator: ()) {
+        v.unregister()
+    }
+
+    final class AnchorView: NSView {
+        private weak var model: EditorModel?
+        private var key = ""
+        private var target: String?
+        private var clipToList = true
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func configure(model: EditorModel, key: String, target: String?, clipToList: Bool) {
+            if self.key != key, !self.key.isEmpty {
+                self.model?.unregisterMediaDropTarget(key: self.key, view: self)
+            }
+            self.model = model
+            self.key = key
+            self.target = target
+            self.clipToList = clipToList
+            if window != nil {
+                model.registerMediaDropTarget(key: key, target: target, clipToList: clipToList, view: self)
+            }
+        }
+
+        func unregister() {
+            if !key.isEmpty { model?.unregisterMediaDropTarget(key: key, view: self) }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil, !key.isEmpty {
+                model?.registerMediaDropTarget(key: key, target: target, clipToList: clipToList, view: self)
+            } else if !key.isEmpty {
+                model?.unregisterMediaDropTarget(key: key, view: self)
+            }
+        }
+    }
+}
+
+private struct MediaListClipAnchor: NSViewRepresentable {
+    let model: EditorModel
+
+    func makeNSView(context: Context) -> ClipView {
+        let v = ClipView()
+        v.model = model
+        return v
+    }
+
+    func updateNSView(_ v: ClipView, context: Context) {
+        v.model = model
+        if v.window != nil { model.registerMediaListClip(v) }
+    }
+
+    final class ClipView: NSView {
+        weak var model: EditorModel?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { model?.registerMediaListClip(self) }
+        }
     }
 }
 
@@ -403,6 +533,8 @@ private struct AddButton: View {
             .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
             .onDrag {
                 model.dragPayload = payload
+                model.draggedAssetIDs = []
+                model.draggedBinID = nil
                 return NSItemProvider(object: ("ghostcut:" + (payload == .text ? "text" : "solid")) as NSString)
             }
             .help(help)
@@ -418,7 +550,7 @@ private struct AssetActions: ViewModifier {
     let pickedCount: Int
     let matchesSequence: Bool
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         content
             .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
             .onDrag {
@@ -427,6 +559,8 @@ private struct AssetActions: ViewModifier {
                 let ids = picked && pickedCount > 1
                     ? model.project.assets.map(\.id).filter { model.mediaSelection.contains($0) }
                     : [asset.id]
+                model.draggedAssetIDs = Set(ids)
+                model.draggedBinID = nil
                 return NSItemProvider(object: ("ghostcut:" + ids.map(\.uuidString).joined(separator: ",")) as NSString)
             }
             .contextMenu {
@@ -435,6 +569,29 @@ private struct AssetActions: ViewModifier {
                     Divider()
                 }
                 Button("Add to Timeline") { model.addAtPlayhead(.asset(asset.id)) }
+                let moveIDs = picked && pickedCount > 1 ? model.mediaSelection : [asset.id]
+                let tree = MediaTree(model.project)
+                let allBins = tree.allBinsInOrder()
+                let anyInVirtual = model.project.assets.contains { moveIDs.contains($0.id) && $0.binID != nil }
+                Menu("Move to Folder") {
+                    if anyInVirtual {
+                        Button("Media (Top Level)") { model.moveAssets(moveIDs, toFolder: nil) }
+                        if !allBins.isEmpty { Divider() }
+                    }
+                    ForEach(allBins, id: \.bin.id) { entry in
+                        let token = MediaBin.token(entry.bin.id)
+                        let allAlreadyThere = model.project.assets
+                            .filter { moveIDs.contains($0.id) }
+                            .allSatisfy { $0.binID == entry.bin.id }
+                        Button(entry.label) { model.moveAssets(moveIDs, toFolder: token) }
+                            .disabled(allAlreadyThere)
+                    }
+                    if !allBins.isEmpty || anyInVirtual { Divider() }
+                    Button("New Folder with Selection…") {
+                        let parent = model.mediaFolder.flatMap { tree.isVirtual($0) ? $0 : nil }
+                        promptNewFolder(model: model, in: parent, moving: moveIDs)
+                    }
+                }
                 if asset.kind == .video {
                     Button("Match Sequence to Clip") { model.matchSequence(to: asset) }
                         .disabled(matchesSequence)
@@ -621,7 +778,7 @@ private struct PlaceLine: View {
     }
 }
 
-/// What a folder's right-click menu and double-click do, for its tile and its row.
+/// What a folder's right-click menu, drag-and-drop and double-click do, for its tile and its row.
 private struct FolderActions: ViewModifier {
     let model: EditorModel
     let tree: MediaTree
@@ -630,10 +787,13 @@ private struct FolderActions: ViewModifier {
     let pickedCount: Int
     let clearSearch: () -> Void
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
+        let bin = tree.bin(for: folder)
+        let isVirtual = bin != nil
         let root = tree.roots.first { $0.path == folder }
-        let missing = !MediaFolder.isFolder(folder)
-        content
+        let missing = !isVirtual && !MediaFolder.isFolder(folder)
+        let count = tree.count(under: folder)
+        let base = content
             .onTapGesture(count: 2) { open() }
             .contextMenu {
                 if missing, let root {
@@ -641,7 +801,23 @@ private struct FolderActions: ViewModifier {
                     Divider()
                 }
                 Button("Open") { open() }
-                if !missing {
+                if let bin {
+                    Button("New Subfolder…") { promptNewFolder(model: model, in: folder) }
+                    Button("Rename…") { promptRenameFolder(model: model, bin: bin) }
+                    let targets = tree.allBinsInOrder().filter { !tree.isDescendant($0.bin.id, of: bin.id) }
+                    if bin.parentID != nil || !targets.isEmpty {
+                        Menu("Move to Folder") {
+                            if bin.parentID != nil {
+                                Button("Media (Top Level)") { model.moveVirtualFolder(bin.id, toFolder: nil) }
+                                if !targets.isEmpty { Divider() }
+                            }
+                            ForEach(targets, id: \.bin.id) { entry in
+                                Button(entry.label) { model.moveVirtualFolder(bin.id, toFolder: MediaBin.token(entry.bin.id)) }
+                                    .disabled(bin.parentID == entry.bin.id)
+                            }
+                        }
+                    }
+                } else if !missing {
                     Button("Reload Folder from Disk") { Task { await model.reloadFolder(folder) } }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)]) }
                 }
@@ -654,7 +830,20 @@ private struct FolderActions: ViewModifier {
                 }
             }
             .help(missing ? "\(tree.name(folder)) can't be found. Right-click to locate it."
-                  : "\(tree.name(folder)) · \(tree.count(under: folder)) item\(tree.count(under: folder) == 1 ? "" : "s"). Double-click to open; it follows the folder on your Mac.")
+                  : isVirtual ? "\(tree.name(folder)) · \(count) item\(count == 1 ? "" : "s"). Double-click to open, or drop media here."
+                  : "\(tree.name(folder)) · \(count) item\(count == 1 ? "" : "s"). Double-click to open; it follows the folder on your Mac.")
+        if let bin {
+            base
+                .background(MediaDropAnchor(model: model, key: folder, target: folder, clipToList: true))
+                .onDrag {
+                    model.dragPayload = nil
+                    model.draggedAssetIDs = []
+                    model.draggedBinID = bin.id
+                    return NSItemProvider(object: ("ghostcut:bin:" + bin.id.uuidString) as NSString)
+                }
+        } else {
+            base
+        }
     }
 
     private func open() {
@@ -671,14 +860,16 @@ private struct FolderPicture: View {
     let missing: Bool
     let count: Int
     var compact = false
+    var dropHover = false
 
     var body: some View {
         ZStack {
             // Quiet: a faint fill and no outline, so it sits back among the clips' (mostly dark) pictures.
-            RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous).fill(Theme.ink.opacity(0.02))
-            Image(systemName: "folder")
+            RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous)
+                .fill(dropHover ? Theme.accent.opacity(0.18) : Theme.ink.opacity(0.02))
+            Image(systemName: dropHover ? "folder.fill" : "folder")
                 .font(.system(size: compact ? 14 : 21, weight: .light))
-                .foregroundStyle(Theme.textDim.opacity(0.8))
+                .foregroundStyle(dropHover ? Theme.accent : Theme.textDim.opacity(0.8))
             if missing {
                 Color.black.opacity(0.45)
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
@@ -694,24 +885,27 @@ private struct FolderTile: View {
     let folder: String
     let picked: Bool
     let pickedCount: Int
+    let dropHover: Bool
     let clearSearch: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        let isVirtual = tree.isVirtual(folder)
+        let missing = !isVirtual && !MediaFolder.isFolder(folder)
         VStack(alignment: .leading, spacing: 5) {
-            FolderPicture(missing: !MediaFolder.isFolder(folder), count: tree.count(under: folder))
+            FolderPicture(missing: missing, count: tree.count(under: folder), dropHover: dropHover)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Theme.ink.opacity(picked ? 0.85 : 0), lineWidth: 1.5))
+                    .strokeBorder(dropHover ? Theme.accent : Theme.ink.opacity(picked ? 0.85 : 0), lineWidth: 1.5))
             // Its name, and how many items are in it at the right.
             HStack(spacing: 6) {
                 Text(tree.name(folder))
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(hovering || picked ? Theme.text : Theme.textDim)
+                    .foregroundStyle(hovering || picked || dropHover ? Theme.text : Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
-                if MediaFolder.isFolder(folder) {
+                if !missing {
                     Text("\(tree.count(under: folder))")
                         .font(Theme.mono(10))
                         .foregroundStyle(Theme.textFaint)
@@ -725,7 +919,8 @@ private struct FolderTile: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .modifier(FolderActions(model: model, tree: tree, folder: folder, picked: picked, pickedCount: pickedCount, clearSearch: clearSearch))
+        .modifier(FolderActions(model: model, tree: tree, folder: folder, picked: picked, pickedCount: pickedCount,
+                                clearSearch: clearSearch))
     }
 }
 
@@ -737,19 +932,21 @@ private struct FolderRow: View {
     var thumbWidth: CGFloat = 64
     let picked: Bool
     let pickedCount: Int
+    let dropHover: Bool
     let clearSearch: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        let missing = !MediaFolder.isFolder(folder)
+        let isVirtual = tree.isVirtual(folder)
+        let missing = !isVirtual && !MediaFolder.isFolder(folder)
         let n = tree.count(under: folder)
         HStack(spacing: 9) {
-            FolderPicture(missing: missing, count: n, compact: true)
+            FolderPicture(missing: missing, count: n, compact: true, dropHover: dropHover)
                 .frame(width: thumbWidth, height: (thumbWidth * 9 / 16).rounded())
             VStack(alignment: .leading, spacing: 2) {
                 Text(tree.name(folder))
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(hovering || picked ? Theme.text : Theme.textDim)
+                    .foregroundStyle(hovering || picked || dropHover ? Theme.text : Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(missing ? "Missing" : "\(n) item\(n == 1 ? "" : "s")")
@@ -759,26 +956,29 @@ private struct FolderRow: View {
             Spacer(minLength: 0)
         }
         .padding(4)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(picked ? Theme.ink.opacity(0.12) : hovering ? Theme.hover : .clear))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.ink.opacity(picked ? 0.18 : 0), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(dropHover ? Theme.accent.opacity(0.15) : picked ? Theme.ink.opacity(0.12) : hovering ? Theme.hover : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(dropHover ? Theme.accent : Theme.ink.opacity(picked ? 0.18 : 0), lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .modifier(FolderActions(model: model, tree: tree, folder: folder, picked: picked, pickedCount: pickedCount, clearSearch: clearSearch))
+        .modifier(FolderActions(model: model, tree: tree, folder: folder, picked: picked, pickedCount: pickedCount,
+                                clearSearch: clearSearch))
     }
 }
 
 /// The Media panel's title inside a folder: back (up one folder), and the open folder's name.
+/// When inside a virtual folder, dropping media or subfolders here moves them up one level.
 private struct MediaTitle: View {
     let model: EditorModel
     let tree: MediaTree
     let folder: String
+    let dropHover: Bool
     @State private var hoveringBack = false
 
     var body: some View {
-        let trail = tree.trail(folder)
-        let up = trail.count > 1 ? trail[trail.count - 2] : nil
-        HStack(spacing: 5) {
+        let up = tree.parent(of: folder)
+        let isVirtual = tree.isVirtual(folder)
+        let row = HStack(spacing: 5) {
             Button {
                 model.mediaSelection = []
                 model.folderSelection = []
@@ -787,9 +987,9 @@ private struct MediaTitle: View {
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(hoveringBack ? Theme.text : Theme.textDim)
+                    .foregroundStyle(hoveringBack || dropHover ? Theme.text : Theme.textDim)
                     .frame(width: 20, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hoveringBack ? Theme.hover : .clear))
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(dropHover ? Theme.accent.opacity(0.25) : hoveringBack ? Theme.hover : .clear))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -800,10 +1000,17 @@ private struct MediaTitle: View {
             Text(tree.name(folder).uppercased())
                 .font(Theme.label())
                 .kerning(1.6)
-                .foregroundStyle(Theme.textDim)
+                .foregroundStyle(dropHover ? Theme.accent : Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(tree.label(folder))
+        }
+        .padding(.trailing, 6)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(dropHover ? Theme.accent : .clear, lineWidth: 1))
+        if isVirtual {
+            row.background(MediaDropAnchor(model: model, key: "__back__", target: up, clipToList: false))
+        } else {
+            row
         }
     }
 }
@@ -917,7 +1124,7 @@ private struct IncomingActions: ViewModifier {
     let model: EditorModel
     let id: UUID
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
         content.contextMenu {
             let ids = model.incomingSelection.contains(id) ? model.incomingSelection : [id]
             Button(ids.count > 1 ? "Cancel \(ids.count) Imports" : "Cancel Import") { model.cancelIncoming(ids) }

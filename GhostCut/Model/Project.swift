@@ -461,8 +461,19 @@ struct MediaAsset: Identifiable, Codable, Hashable {
     var hasAudio: Bool
     /// Finds the file again after it's renamed or moved on its drive.
     var bookmark: Data?
+    /// User-created virtual folder (bin) in Media; nil sits at the top level (or its disk-linked folder).
+    var binID: UUID?
 
     var url: URL { URL(fileURLWithPath: playablePath ?? path) }
+}
+
+/// A user-created virtual folder (bin) inside the Media list. Unlike `MediaFolder`, it does not map
+/// to a folder on disk and can stay empty or nest inside another `MediaBin`.
+struct MediaBin: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    /// Parent virtual folder id; nil means top level of the Media list.
+    var parentID: UUID?
 }
 
 extension Project {
@@ -547,6 +558,8 @@ struct Project: Codable, Equatable {
     var captionFixes: [UUID: [CaptionFix]]?
     /// Folders on disk brought in whole, which the Media panel mirrors (see MediaFolders.swift).
     var folders: [MediaFolder]?
+    /// User-created virtual folders (bins) in the Media panel.
+    var bins: [MediaBin]?
     /// Files (or whole folders) in those folders taken out of the project, so they don't come back when
     /// the folder is next looked at.
     var hiddenMedia: [String]?

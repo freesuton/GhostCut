@@ -24,6 +24,12 @@ struct Marker {
     int origin=0;
     bool operator==(const Marker&) const = default;
 };
+struct Bin {
+    std::string id;
+    std::string name;
+    std::string parent;
+    bool operator==(const Bin&) const = default;
+};
 struct Playback {
     double speed=1;
     bool reverse=false,freeze=false,ramped=false;
@@ -79,6 +85,9 @@ struct State {
     // Library indexes remain stable while removal and its undo change visibility.
     std::set<int> removedAssets;
     std::set<std::string> removedFolders;
+    // User-created virtual folders (bins) in the Media list and asset -> bin UUID assignments.
+    std::vector<Bin> bins;
+    std::map<int,std::string> assetBins;
     std::string captionTrack;
     std::map<int,std::string> captionFixes;
     std::map<int,Marker> markers;
@@ -133,6 +142,10 @@ public:
     State proposal(int id, Edit edit, int delta, int laneDelta, int tolerance, int gate=-1, bool sticky=false, int playhead=-1) const;
     bool commit(State next);
     bool load(State next);
+    void assignAssetBin(int asset,std::string binId) {
+        if (binId.empty()) current.assetBins.erase(asset);
+        else current.assetBins[asset]=std::move(binId);
+    }
     static bool valid(const State&);
 private:
     unsigned long long commits=0;

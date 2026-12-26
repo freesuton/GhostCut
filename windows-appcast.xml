@@ -3,12 +3,13 @@
   <channel>
     <title>GhostCut Windows</title>
     <item>
-      <title>Version 1.4.0</title>
-      <pubDate>Mon, 21 Dec 2026 13:17:34 +0000</pubDate>
-      <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.0</link>
-      <changes><![CDATA[AI Smart and Manual stabilization, clip-menu audio separation, and automatic update checks.]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.0/GhostCut-1.4.0-x64-Setup.exe" length="349550003" sparkle:os="windows" sparkle:sha256="47464e5885c5e200fbc8a99618d041cfa3798167718fbf98a5479eb53c48ab38" type="application/octet-stream"/>
+      <title>Version 1.4.1</title>
+      <pubDate>Sat, 26 Dec 2026 10:13:02 +0000</pubDate>
+      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.1</link>
+      <changes><![CDATA[Virtual folders in Media library with drag-and-drop organization.
+Manual timeline markers via toolbar button, double-click in marker lane, and context menus.]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.1/GhostCut-1.4.1-win-x64.zip" length="386555557" sparkle:os="windows" sparkle:sha256="941cfd56941bccd08a841270b48b6ea5ba68a7950848f05265a6b0c8b9f8cd3f" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

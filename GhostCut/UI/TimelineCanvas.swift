@@ -501,7 +501,7 @@ final class TimelineCanvas: NSView {
         var newCursor = NSCursor.arrow
 
         if p.y < TimelineLayout.ruler {
-            newCursor = .arrow
+            newCursor = (p.y < TimelineLayout.markerRow && markerHit(at: p) != nil) ? .pointingHand : .arrow
         } else if model.tool == .cut {
             newCursor = Cursors.cut
             if let h = hit(at: p) {
@@ -547,9 +547,13 @@ final class TimelineCanvas: NSView {
         let extend = event.modifierFlags.contains(.shift)
 
         if p.y < TimelineLayout.ruler {
-            if event.clickCount == 2, let id = markerHit(at: p) {
+            if event.clickCount == 2, p.y < TimelineLayout.markerRow {
                 drag = .none
-                model.editingMarker = id
+                if let id = markerHit(at: p) {
+                    model.editingMarker = id
+                } else {
+                    model.addMarker(at: max(0, time(atX: p.x)), edit: true)
+                }
                 return
             }
             if let id = markerHit(at: p, flagOnly: true) {
@@ -1182,6 +1186,34 @@ final class TimelineCanvas: NSView {
         menu.autoenablesItems = false
         let model = self.model
 
+        if p.y < TimelineLayout.ruler {
+            let clickTime = max(0, time(atX: p.x))
+            if let id = markerHit(at: p), let marker = model.project.markers?.first(where: { $0.id == id }) {
+                menu.addItem(ActionItem("Edit Marker…") { model.editingMarker = id })
+                let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+                let colorSub = NSMenu()
+                colorSub.autoenablesItems = false
+                for tint in Marker.Tint.allCases {
+                    colorSub.addItem(ActionItem(tint.rawValue.capitalized, checked: marker.tint == tint) {
+                        model.updateMarker(id) { $0.tint = tint }
+                    })
+                }
+                colorItem.submenu = colorSub
+                menu.addItem(colorItem)
+                menu.addItem(ActionItem("Delete Marker") { model.deleteMarker(id) })
+            } else {
+                menu.addItem(ActionItem("Add Marker Here") { model.addMarker(at: clickTime, edit: true) })
+                if abs(model.project.snapFrame(clickTime) - model.project.snapFrame(model.playhead)) >= 0.5 / model.project.fps {
+                    menu.addItem(ActionItem("Add Marker at Playhead") { model.addMarker(edit: true) })
+                }
+            }
+            if !(model.project.markers ?? []).isEmpty {
+                menu.addItem(.separator())
+                menu.addItem(ActionItem("Clear All Markers") { model.clearMarkers() })
+            }
+            return menu
+        }
+
         if inCaptionRow(p) {
             if let b = captionHit(at: p) {
                 if !model.captionSelection.contains(b.id) { model.selectCaptions([b.id]) }
@@ -1466,7 +1498,7 @@ final class TimelineCanvas: NSView {
             return true
         }
         guard model.insert(pending, activationDistance: activationDistance) else { return false }
-        model.dragPayload = nil
+        model.clearInternalDrag()
         // Delete takes the newly inserted clips off the timeline, not out of Media.
         model.clearMediaPicks()
         window?.makeFirstResponder(self)

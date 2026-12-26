@@ -5,12 +5,60 @@
 #include <QFileInfo>
 #include <QMimeDatabase>
 #include <QSet>
+#include <algorithm>
+#include <functional>
 
 namespace {
 bool inside(const QString& dir,const QString& path) {
     return path==dir || path.startsWith(dir.endsWith('/')?dir:dir+"/");
 }
 QString folderPath(const QJsonValue& f) { return f.toObject()["path"].toString(); }
+QString binToken(const std::string& id) { return id.empty()?QString():QString("bin:")+QString::fromStdString(id); }
+std::string binId(const QString& folder) {
+    return folder.startsWith("bin:")?folder.mid(4).toStdString():std::string();
+}
+const gc::Bin* findBin(const std::vector<gc::Bin>& bins,const std::string& id) {
+    if (id.empty()) return nullptr;
+    for (const auto& b:bins) if (b.id==id) return &b;
+    return nullptr;
+}
+bool isDescendantBin(const std::vector<gc::Bin>& bins,const std::string& candidate,const std::string& ancestor) {
+    if (candidate.empty() || ancestor.empty()) return false;
+    std::string cur=candidate;
+    std::set<std::string> seen;
+    while (!cur.empty() && seen.insert(cur).second) {
+        if (cur==ancestor) return true;
+        const auto* b=findBin(bins,cur);
+        cur=b?b->parent:std::string();
+    }
+    return false;
+}
+QString binLabel(const std::vector<gc::Bin>& bins,const std::string& id) {
+    QStringList parts;
+    std::string cur=id;
+    std::set<std::string> seen;
+    while (!cur.empty() && seen.insert(cur).second) {
+        const auto* b=findBin(bins,cur);
+        if (!b) break;
+        parts.prepend(QString::fromStdString(b->name));
+        cur=b->parent;
+    }
+    return parts.join(" / ");
+}
+std::string assetBinOf(const gc::State& state,int index) {
+    auto it=state.assetBins.find(index);
+    if (it==state.assetBins.end()) return {};
+    return findBin(state.bins,it->second)?it->second:std::string();
+}
+int countInBin(const gc::State& state,const QList<Asset>& library,const std::string& bid) {
+    int count=0;
+    for (int i=0;i<library.size();++i) {
+        if (library[i].generated || state.removedAssets.contains(i)) continue;
+        auto ab=assetBinOf(state,i);
+        if (!ab.empty() && isDescendantBin(state.bins,ab,bid)) ++count;
+    }
+    return count;
+}
 }
 
 bool Editor::load(const QString& path,const QString& base) {
@@ -56,9 +104,172 @@ QVariantList Editor::folders() const {
 
 QString Editor::folderFor(int index) const {
     if (index<0 || index>=library.size()) return {};
+    auto bid=assetBinOf(timeline.state(),index);
+    if (!bid.empty()) return binToken(bid);
     auto path=library[index].path;
     for (auto f:project.folders) if (inside(folderPath(f),path)) return QFileInfo(path).path();
     return {};
+}
+
+QString Editor::folderName(QString folder) const {
+    auto bid=binId(folder);
+    if (!bid.empty()) {
+        if (const auto* b=findBin(timeline.state().bins,bid)) return QString::fromStdString(b->name);
+        return {};
+    }
+    return QFileInfo(folder).fileName();
+}
+
+QString Editor::parentFolder(QString folder) const {
+    if (folder.isEmpty()) return {};
+    auto bid=binId(folder);
+    if (!bid.empty()) {
+        const auto& bins=timeline.state().bins;
+        const auto* b=findBin(bins,bid);
+        if (!b || b->parent.empty() || !findBin(bins,b->parent) || isDescendantBin(bins,b->parent,b->id)) return {};
+        return binToken(b->parent);
+    }
+    if (folders().contains(folder)) return {};
+    const auto slash=folder.lastIndexOf('/');
+    return slash>0?folder.left(slash):QString();
+}
+
+bool Editor::folderExists(QString folder) const {
+    if (folder.isEmpty()) return true;
+    auto bid=binId(folder);
+    if (!bid.empty()) return findBin(timeline.state().bins,bid)!=nullptr;
+    if (folders().contains(folder)) return true;
+    for (int i=0;i<library.size();++i) {
+        if (library[i].generated || timeline.state().removedAssets.contains(i)) continue;
+        if (assetBinOf(timeline.state(),i).empty() && inside(folder,library[i].path)) return true;
+    }
+    return false;
+}
+
+QString Editor::nextFolderName(QString parent) const {
+    const auto& bins=timeline.state().bins;
+    auto pid=binId(parent);
+    if (!pid.empty() && !findBin(bins,pid)) pid.clear();
+    QSet<QString> siblings;
+    for (const auto& b:bins) {
+        const std::string effective=(!b.parent.empty() && findBin(bins,b.parent) && !isDescendantBin(bins,b.parent,b.id))?b.parent:std::string();
+        if (effective==pid) siblings.insert(QString::fromStdString(b.name).toLower());
+    }
+    if (!siblings.contains("untitled folder")) return "Untitled Folder";
+    int n=2;
+    while (siblings.contains(QString("untitled folder %1").arg(n))) ++n;
+    return QString("Untitled Folder %1").arg(n);
+}
+
+QString Editor::createFolder(QString name,QString parent,QVariantList assetIndices) {
+    if (restricted()) return {};
+    auto state=timeline.state();
+    auto pid=binId(parent);
+    if (!pid.empty() && !findBin(state.bins,pid)) pid.clear();
+    auto trimmed=name.trimmed();
+    if (trimmed.isEmpty()) trimmed=nextFolderName(pid.empty()?QString():binToken(pid));
+    gc::Bin bin{Project::uuid().toStdString(),trimmed.toStdString(),pid};
+    state.bins.push_back(bin);
+    for (const auto& v:assetIndices) {
+        const int idx=v.toInt();
+        if (idx>=0 && idx<library.size() && !library[idx].generated && !state.removedAssets.contains(idx))
+            state.assetBins[idx]=bin.id;
+    }
+    if (!timeline.commit(std::move(state))) return {};
+    emit assetsChanged();
+    edit(false);
+    return binToken(bin.id);
+}
+
+bool Editor::renameFolder(QString folder,QString name) {
+    if (restricted()) return false;
+    auto trimmed=name.trimmed();
+    auto bid=binId(folder);
+    if (trimmed.isEmpty() || bid.empty()) return false;
+    auto state=timeline.state();
+    bool changed=false;
+    for (auto& b:state.bins) {
+        if (b.id==bid) {
+            if (b.name==trimmed.toStdString()) return false;
+            b.name=trimmed.toStdString();
+            changed=true;
+            break;
+        }
+    }
+    if (!changed || !timeline.commit(std::move(state))) return false;
+    emit assetsChanged();
+    edit(false);
+    return true;
+}
+
+bool Editor::moveMediaToFolder(int index,QString targetFolder) {
+    if (restricted() || index<0 || index>=library.size() || library[index].generated) return false;
+    auto state=timeline.state();
+    if (state.removedAssets.contains(index)) return false;
+    std::string targetId;
+    if (!targetFolder.isEmpty()) {
+        targetId=binId(targetFolder);
+        if (!findBin(state.bins,targetId)) return false;
+    }
+    auto current=assetBinOf(state,index);
+    if (current==targetId) return false;
+    if (targetId.empty()) state.assetBins.erase(index);
+    else state.assetBins[index]=targetId;
+    if (!timeline.commit(std::move(state))) return false;
+    emit assetsChanged();
+    edit(false);
+    return true;
+}
+
+bool Editor::moveFolderToFolder(QString folder,QString targetFolder) {
+    if (restricted()) return false;
+    auto bid=binId(folder);
+    if (bid.empty()) return false;
+    auto state=timeline.state();
+    if (!findBin(state.bins,bid)) return false;
+    std::string targetId;
+    if (!targetFolder.isEmpty()) {
+        targetId=binId(targetFolder);
+        if (!findBin(state.bins,targetId) || isDescendantBin(state.bins,targetId,bid)) return false;
+    }
+    bool changed=false;
+    for (auto& b:state.bins) {
+        if (b.id==bid) {
+            if (b.parent==targetId) return false;
+            b.parent=targetId;
+            changed=true;
+            break;
+        }
+    }
+    if (!changed || !timeline.commit(std::move(state))) return false;
+    emit assetsChanged();
+    edit(false);
+    return true;
+}
+
+QVariantList Editor::virtualFolders() const {
+    QVariantList out;
+    const auto& bins=timeline.state().bins;
+    std::set<std::string> visited;
+    std::function<void(const std::string&)> visit=[&](const std::string& parentId) {
+        std::vector<const gc::Bin*> children;
+        for (const auto& b:bins) {
+            const std::string effective=(!b.parent.empty() && findBin(bins,b.parent) && !isDescendantBin(bins,b.parent,b.id))?b.parent:std::string();
+            if (effective==parentId) children.push_back(&b);
+        }
+        std::sort(children.begin(),children.end(),[](const gc::Bin* a,const gc::Bin* b){
+            return QString::fromStdString(a->name).compare(QString::fromStdString(b->name),Qt::CaseInsensitive)<0;
+        });
+        for (const auto* b:children) {
+            if (!visited.insert(b->id).second) continue;
+            const auto parentToken=(!b->parent.empty() && findBin(bins,b->parent) && !isDescendantBin(bins,b->parent,b->id))?binToken(b->parent):QString();
+            out.append(QVariantMap{{"path",binToken(b->id)},{"name",QString::fromStdString(b->name)},
+                {"label",binLabel(bins,b->id)},{"parent",parentToken}});
+            visit(b->id);
+        }
+    };
+    visit("");
+    return out;
 }
 
 void Editor::indexScene(int i) {
@@ -87,38 +298,62 @@ void Editor::indexScene(int i) {
 
 QVariantList Editor::contents(QString folder,QString query) {
     QVariantList list;
-    QMap<QString,int> children;
+    QMap<QString,int> diskChildren;
+    const auto& state=timeline.state();
+    const auto openBinId=binId(folder);
+    const bool inVirtual=!openBinId.empty();
     auto term=query.simplified();
     auto words=term.split(' ',Qt::SkipEmptyParts);
     int pendingIndex=-1;
-    if (folder.isEmpty() && term.isEmpty()) for (auto f:folders()) children[f.toString()]=0;
+    if (folder.isEmpty() && term.isEmpty()) for (auto f:folders()) diskChildren[f.toString()]=0;
     for (int i=0;i<library.size();++i) {
         const auto& a=library[i];
-        if (a.generated || timeline.state().removedAssets.contains(i)) continue;
-        if (!folder.isEmpty() && !inside(folder,a.path)) continue;
+        if (a.generated || state.removedAssets.contains(i)) continue;
+        const auto ab=assetBinOf(state,i);
+        if (inVirtual) {
+            if (ab.empty() || !isDescendantBin(state.bins,ab,openBinId)) continue;
+            if (term.isEmpty() && ab!=openBinId) continue;
+        } else if (!folder.isEmpty()) {
+            if (!ab.empty() || !inside(folder,a.path)) continue;
+        }
         if (!term.isEmpty()) {
 #ifdef GC_VISION_READY
             if (!sceneJob && pendingIndex<0 && a.video && !a.missing && a.visuals.isEmpty()) pendingIndex=i;
 #endif
             if (!a.name.contains(term,Qt::CaseInsensitive) && agentmedia::matches(a.visuals,words).empty()) continue;
         } else if (folder.isEmpty()) {
+            if (!ab.empty()) continue;
             bool linked=false;
-            for (auto f:project.folders) if (inside(folderPath(f),a.path)) {
-                ++children[folderPath(f)]; linked=true;break;
+            for (auto f:project.folders) if (!state.removedFolders.contains(folderPath(f).toStdString()) && inside(folderPath(f),a.path)) {
+                ++diskChildren[folderPath(f)]; linked=true;break;
             }
             if (linked) continue;
-        } else {
+        } else if (!inVirtual) {
             auto slash=a.path.indexOf('/',folder.size()+1);
-            if (slash>=0) {++children[a.path.left(slash)];continue;}
+            if (slash>=0) {++diskChildren[a.path.left(slash)];continue;}
         }
-        list.append(QVariantMap{{"index",i}});
+        QVariantMap item{{"index",i}};
+        if (!term.isEmpty() && !ab.empty() && ab!=openBinId) item["place"]=binLabel(state.bins,ab);
+        list.append(item);
     }
     QVariantList dirs;
-    for (auto it=children.begin();it!=children.end();++it) {
-        QFileInfo info(it.key());
-        if (!term.isEmpty()) continue;
-        dirs.append(QVariantMap{{"index",-1},{"path",it.key()},{"name",info.fileName()},
-            {"count",it.value()},{"missing",!info.isDir()}});
+    if (term.isEmpty()) {
+        if (folder.isEmpty() || inVirtual) {
+            for (const auto& b:state.bins) {
+                const std::string effective=(!b.parent.empty() && findBin(state.bins,b.parent) && !isDescendantBin(state.bins,b.parent,b.id))?b.parent:std::string();
+                if (effective!=openBinId) continue;
+                dirs.append(QVariantMap{{"index",-1},{"path",binToken(b.id)},{"name",QString::fromStdString(b.name)},
+                    {"count",countInBin(state,library,b.id)},{"missing",false},{"virtual",true}});
+            }
+        }
+        for (auto it=diskChildren.begin();it!=diskChildren.end();++it) {
+            QFileInfo info(it.key());
+            dirs.append(QVariantMap{{"index",-1},{"path",it.key()},{"name",info.fileName()},
+                {"count",it.value()},{"missing",!info.isDir()},{"virtual",false}});
+        }
+        std::sort(dirs.begin(),dirs.end(),[](const QVariant& a,const QVariant& b){
+            return a.toMap()["name"].toString().compare(b.toMap()["name"].toString(),Qt::CaseInsensitive)<0;
+        });
     }
     if (pendingIndex>=0) QTimer::singleShot(0,this,[this,pendingIndex]{indexScene(pendingIndex);});
     return dirs+list;
@@ -228,6 +463,7 @@ void Editor::locate(int index,QUrl url) {
 }
 
 int Editor::usage(int index,QString folder) const {
+    if (!binId(folder).empty()) return 0;
     std::set<int> clips;
     for (auto& c:timeline.state().clips)
         if (index==c.asset || (!folder.isEmpty() && inside(folder,library[c.asset].path)))
@@ -238,9 +474,36 @@ int Editor::usage(int index,QString folder) const {
 void Editor::removeMedia(int index,QString folder) {
     if (restricted() || importing()) return;
     auto state=timeline.state();
+    const auto doomedRoot=binId(folder);
+    if (!doomedRoot.empty()) {
+        if (!findBin(state.bins,doomedRoot)) return;
+        std::set<std::string> doomed;
+        for (const auto& b:state.bins) if (isDescendantBin(state.bins,b.id,doomedRoot)) doomed.insert(b.id);
+        auto survivingParent=[&](const std::string& bid) -> std::string {
+            const auto* b=findBin(state.bins,bid);
+            std::string cur=b?b->parent:std::string();
+            std::set<std::string> seen;
+            while (!cur.empty() && seen.insert(cur).second) {
+                if (!doomed.contains(cur) && findBin(state.bins,cur)) return cur;
+                const auto* p=findBin(state.bins,cur);
+                cur=p?p->parent:std::string();
+            }
+            return {};
+        };
+        for (auto it=state.assetBins.begin();it!=state.assetBins.end();) {
+            if (doomed.contains(it->second)) {
+                auto target=survivingParent(it->second);
+                if (target.empty()) it=state.assetBins.erase(it);
+                else { it->second=target; ++it; }
+            } else ++it;
+        }
+        std::erase_if(state.bins,[&](const gc::Bin& b){return doomed.contains(b.id);});
+        if (timeline.commit(std::move(state))) {emit assetsChanged();edit(false);}
+        return;
+    }
     if (!folder.isEmpty()) state.removedFolders.insert(folder.toStdString());
     for (int i=0;i<library.size();++i)
-        if (i==index || (!folder.isEmpty() && inside(folder,library[i].path))) state.removedAssets.insert(i);
+        if (i==index || (!folder.isEmpty() && assetBinOf(state,i).empty() && inside(folder,library[i].path))) state.removedAssets.insert(i);
     std::erase_if(state.clips,[&](auto& c){
         if (state.removedAssets.contains(c.reversedFromAsset)) {c.reversedFromAsset=-1;c.reversedFromIn=0;}
         if (!state.removedAssets.contains(c.asset)) return false;

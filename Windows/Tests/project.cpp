@@ -532,5 +532,72 @@ int main(int argc,char** argv) {
         }
         qunsetenv("GHOSTCUT_UPDATE_FEED_URL");
     }
+    {
+        // Virtual Media Folders (bins): create, nest, rename, move assets, search, cycle guard, persist, non-destructive delete + undo/redo.
+        Workspace fw(base+"/virtual-folders");
+        auto* e=fw.editor();
+        CHECK(e->blank());
+        e->importFiles({url(dest+"/new.mp4")});
+        wait([&]{return !e->importing();});
+        CHECK(e->assets().size()==1);
+        CHECK(e->nextFolderName()=="Untitled Folder");
+        const auto bRoll=e->createFolder("B-Roll");
+        CHECK(bRoll.startsWith("bin:") && e->folderName(bRoll)=="B-Roll" && e->parentFolder(bRoll).isEmpty());
+        CHECK(!e->blank());
+        const auto untitled1=e->createFolder("");
+        CHECK(e->folderName(untitled1)=="Untitled Folder");
+        const auto untitled2=e->createFolder("");
+        CHECK(e->folderName(untitled2)=="Untitled Folder 2");
+        const auto drone=e->createFolder("Drone",bRoll);
+        CHECK(e->parentFolder(drone)==bRoll && e->folderExists(drone));
+        CHECK(!e->moveFolderToFolder(bRoll,drone)); // prevent nesting into own descendant
+        CHECK(e->moveMediaToFolder(0,drone));
+        CHECK(e->folderFor(0)==drone);
+        auto rootItems=e->contents("","");
+        bool sawBRoll=false, sawLooseAsset=false;
+        for (const auto& v:rootItems) {
+            auto m=v.toMap();
+            if (m["path"].toString()==bRoll) { sawBRoll=true; CHECK(m["count"].toInt()==1 && m["virtual"].toBool() && !m["missing"].toBool()); }
+            if (m["index"].toInt()==0) sawLooseAsset=true;
+        }
+        CHECK(sawBRoll && !sawLooseAsset);
+        auto subItems=e->contents(bRoll,"");
+        CHECK(subItems.size()==1 && subItems[0].toMap()["path"].toString()==drone && subItems[0].toMap()["count"].toInt()==1);
+        auto leafItems=e->contents(drone,"");
+        CHECK(leafItems.size()==1 && leafItems[0].toMap()["index"].toInt()==0);
+        auto found=e->contents("","new");
+        CHECK(found.size()==1 && found[0].toMap()["index"].toInt()==0 && found[0].toMap()["place"].toString()=="B-Roll / Drone");
+        CHECK(e->renameFolder(drone,"Aerial"));
+        CHECK(e->folderName(drone)=="Aerial");
+        // Verify save & reopen round-trip on Windows:
+        CHECK(fw.save(url(dest+"/folders.ghostcut")));
+        {
+            Workspace fw2(base+"/virtual-folders-reopen");
+            CHECK(fw2.open(url(dest+"/folders.ghostcut")));
+            auto* e2=fw2.editor();
+            CHECK(e2->folderExists(bRoll) && e2->folderExists(drone));
+            CHECK(e2->folderName(drone)=="Aerial" && e2->parentFolder(drone)==bRoll);
+            CHECK(e2->folderFor(0)==drone);
+            CHECK(e2->virtualFolders().size()==4);
+        }
+        // Import directly into an open virtual folder:
+        const auto secondMedia=dest+"/second.mp4";
+        CHECK(QFile::copy(dest+"/new.mp4",secondMedia));
+        e->importFiles({url(secondMedia)},drone);
+        wait([&]{return !e->importing();});
+        CHECK(e->assets().size()==2 && e->folderFor(1)==drone);
+        // Deleting a virtual folder removes it and its subfolders while keeping media & timeline clips intact:
+        CHECK(e->add(0,0,1,0) && e->duration()>0);
+        CHECK(e->usage(-1,bRoll)==0);
+        e->removeMedia(-1,bRoll);
+        CHECK(!e->folderExists(bRoll) && !e->folderExists(drone));
+        CHECK(e->folderFor(0).isEmpty() && e->folderFor(1).isEmpty());
+        CHECK(!e->assets()[0].toMap()["removed"].toBool() && e->duration()>0);
+        // Undo restores both nested virtual folders and asset assignments:
+        e->action("Undo",0);
+        CHECK(e->folderExists(bRoll) && e->folderExists(drone) && e->folderFor(0)==drone && e->folderFor(1)==drone);
+        e->action("Redo",0);
+        CHECK(!e->folderExists(bRoll) && e->folderFor(0).isEmpty());
+    }
     std::cout<<"Project OK\n";
 }

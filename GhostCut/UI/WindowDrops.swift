@@ -24,22 +24,48 @@ struct WindowDropCatcher: NSViewRepresentable {
         weak var model: EditorModel?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            // Only while a drag from another app is over the window: the mouse button is down, but the event
-            // isn't one of GhostCut's own clicks or drags.
+            if let e = NSApp.currentEvent, e.type == .leftMouseDown {
+                MainActor.assumeIsolated { model?.clearInternalDrag() }
+                return nil
+            }
+            // Only while a drag is over the window: the mouse button is down, and the event isn't a click or scroll.
             guard NSEvent.pressedMouseButtons & 1 != 0 else { return nil }
-            // A Media clip being dragged over the track headers: caught, to hand to the timeline at its start. (A click
-            // on a header's buttons is a mouse down or up, and passes through.)
+            if let e = NSApp.currentEvent,
+               [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel].contains(e.type) {
+                return nil
+            }
             let inWindow = superview?.convert(point, to: nil) ?? point
+            let dragPB = NSPasteboard(name: .drag)
+            let pbString = dragPB.string(forType: .string)
+            let pbIsGhostCut = pbString?.hasPrefix("ghostcut:") == true
+            let pbTypes = dragPB.types ?? []
+            let pbHasExternal = !pbIsGhostCut && (pbTypes.contains(.fileURL)
+                || !(dragPB.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) ?? []).isEmpty)
+            if pbHasExternal {
+                MainActor.assumeIsolated { model?.clearInternalDrag() }
+            }
+            let internalPayload: String? = pbHasExternal ? nil : MainActor.assumeIsolated { () -> String? in
+                if pbIsGhostCut, let pbString { return pbString }
+                guard let m = model else { return nil }
+                if let bid = m.draggedBinID { return "ghostcut:bin:" + bid.uuidString }
+                if !m.draggedAssetIDs.isEmpty { return "ghostcut:" + m.draggedAssetIDs.map(\.uuidString).joined(separator: ",") }
+                if case .asset(let id) = m.dragPayload { return "ghostcut:" + id.uuidString }
+                return nil
+            }
             let overHeaders = MainActor.assumeIsolated {
                 model?.dragPayload != nil && TimelineCanvas.current.map { $0.window == window && $0.headersInWindow.contains(inWindow) } == true
             }
-            if overHeaders, let e = NSApp.currentEvent,
-               ![.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp].contains(e.type) {
+            let overMediaFolder = MainActor.assumeIsolated { () -> Bool in
+                guard let payload = internalPayload,
+                      let hit = model?.mediaDropTarget(at: inWindow, in: window) else { return false }
+                return model?.canAcceptMediaDrop(payload: payload, target: hit.target) == true
+            }
+            if overHeaders || overMediaFolder {
                 return self
             }
+            if internalPayload != nil { return nil }
             if let e = NSApp.currentEvent, e.window != nil,
-               [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown,
-                .otherMouseDragged, .otherMouseUp, .scrollWheel].contains(e.type) { return nil }
+               [.leftMouseDragged, .otherMouseDragged].contains(e.type) { return nil }
             return super.hitTest(point) == nil ? nil : self
         }
 
@@ -53,6 +79,68 @@ struct WindowDropCatcher: NSViewRepresentable {
         }
 
         private func accepts(_ info: NSDraggingInfo) -> Bool { !fileURLs(info).isEmpty || !promises(info).isEmpty }
+
+        private func internalPayload(from info: NSDraggingInfo) -> String? {
+            if let s = info.draggingPasteboard.string(forType: .string), s.hasPrefix("ghostcut:") {
+                return s
+            }
+            guard !accepts(info) else { return nil }
+            return MainActor.assumeIsolated {
+                guard let m = model else { return nil }
+                if let bid = m.draggedBinID { return "ghostcut:bin:" + bid.uuidString }
+                if !m.draggedAssetIDs.isEmpty { return "ghostcut:" + m.draggedAssetIDs.map(\.uuidString).joined(separator: ",") }
+                if case .asset(let id) = m.dragPayload { return "ghostcut:" + id.uuidString }
+                return nil
+            }
+        }
+
+        // MARK: Over a Media folder: move items/subfolders into it (or import Finder files straight into it)
+
+        /// SwiftUI `.onDrag` may advertise `.copy` or `.generic` rather than `.move`; pick a compatible operation so AppKit accepts the drop.
+        private func preferredMoveOperation(for info: NSDraggingInfo) -> NSDragOperation {
+            let allowed = info.draggingSourceOperationMask
+            if allowed.contains(.move) { return .move }
+            if allowed.contains(.generic) { return .generic }
+            if allowed.contains(.copy) { return .copy }
+            return allowed.isEmpty ? .copy : allowed
+        }
+
+        private func routeFolder(_ info: NSDraggingInfo) -> NSDragOperation? {
+            let p = info.draggingLocation
+            let hit = MainActor.assumeIsolated { model?.mediaDropTarget(at: p, in: window) }
+            guard let hit else {
+                MainActor.assumeIsolated { if model?.mediaDropHoverKey != nil { model?.mediaDropHoverKey = nil } }
+                return nil
+            }
+            if let payload = internalPayload(from: info) {
+                let ok = MainActor.assumeIsolated { model?.canAcceptMediaDrop(payload: payload, target: hit.target) == true }
+                MainActor.assumeIsolated {
+                    model?.importDropHover = false
+                    model?.mediaDropHoverKey = ok ? hit.key : nil
+                }
+                if ok {
+                    if onTimeline {
+                        onTimeline = false
+                        MainActor.assumeIsolated { TimelineCanvas.current?.draggingExited(info) }
+                    }
+                    return preferredMoveOperation(for: info)
+                }
+                return nil
+            }
+            if hit.key != "__back__", hit.target != nil, !fileURLs(info).isEmpty {
+                if onTimeline {
+                    onTimeline = false
+                    MainActor.assumeIsolated { TimelineCanvas.current?.draggingExited(info) }
+                }
+                MainActor.assumeIsolated {
+                    model?.importDropHover = false
+                    model?.mediaDropHoverKey = hit.key
+                }
+                return .copy
+            }
+            MainActor.assumeIsolated { if model?.mediaDropHoverKey != nil { model?.mediaDropHoverKey = nil } }
+            return nil
+        }
 
         // MARK: Over the timeline: the drag is the timeline's
 
@@ -89,6 +177,7 @@ struct WindowDropCatcher: NSViewRepresentable {
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
             onTimeline = false
+            if let op = routeFolder(sender) { return op }
             if let op = route(sender) { return op }
             guard accepts(sender) else { return [] }
             MainActor.assumeIsolated { model?.importDropHover = true }
@@ -96,6 +185,7 @@ struct WindowDropCatcher: NSViewRepresentable {
         }
 
         override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+            if let op = routeFolder(sender) { return op }
             if let op = route(sender) { return op }
             guard accepts(sender) else { return [] }
             MainActor.assumeIsolated { model?.importDropHover = true }
@@ -107,15 +197,44 @@ struct WindowDropCatcher: NSViewRepresentable {
                 onTimeline = false
                 MainActor.assumeIsolated { TimelineCanvas.current?.draggingExited(sender) }
             }
-            MainActor.assumeIsolated { model?.importDropHover = false }
+            MainActor.assumeIsolated {
+                model?.importDropHover = false
+                model?.mediaDropHoverKey = nil
+            }
         }
 
         override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            if routeFolder(sender) != nil { return true }
             if let t = timeline(under: sender) { return t.prepareForDragOperation(sender) }
             return accepts(sender)
         }
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            // Dropped onto a virtual folder (or Back header) in Media: move items/folder or import directly into it.
+            let p = sender.draggingLocation
+            if let hit = MainActor.assumeIsolated({ model?.mediaDropTarget(at: p, in: window) }) {
+                if let payload = internalPayload(from: sender),
+                   MainActor.assumeIsolated({ model?.canAcceptMediaDrop(payload: payload, target: hit.target) == true }) {
+                    let done = MainActor.assumeIsolated { model?.performMediaDrop(payload: payload, target: hit.target) == true }
+                    if done { return true }
+                }
+                if hit.key != "__back__", let target = hit.target, let binID = MediaBin.id(from: target) {
+                    let urls = fileURLs(sender)
+                    if !urls.isEmpty {
+                        sender.animatesToDestination = true
+                        sender.enumerateDraggingItems(options: [], for: self, classes: [NSURL.self], searchOptions: [:]) { item, _, _ in
+                            item.imageComponentsProvider = { [] }
+                        }
+                        MainActor.assumeIsolated {
+                            model?.mediaDropHoverKey = nil
+                            model?.importDropHover = false
+                            model?.importFiles(urls, intoBin: binID)
+                        }
+                        return true
+                    }
+                }
+            }
+            MainActor.assumeIsolated { model?.mediaDropHoverKey = nil }
             // Dropped on the timeline: placed there, where it was dropped.
             if let t = timeline(under: sender) {
                 onTimeline = false
@@ -145,7 +264,10 @@ struct WindowDropCatcher: NSViewRepresentable {
 
         override func concludeDragOperation(_ sender: NSDraggingInfo?) {
             onTimeline = false
-            MainActor.assumeIsolated { model?.importDropHover = false }
+            MainActor.assumeIsolated {
+                model?.importDropHover = false
+                model?.clearInternalDrag()
+            }
         }
     }
 }

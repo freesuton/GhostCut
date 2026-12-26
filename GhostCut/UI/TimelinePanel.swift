@@ -47,6 +47,7 @@ struct TimelineToolbar: View {
             TextAction(title: "Split", help: "Split at Playhead (⌘K)") { model.splitAtPlayhead() }
             TextAction(title: "Delete", help: "Delete (⌫)") { model.deleteSelected() }
                 .disabled(model.selection.isEmpty && model.mediaSelection.isEmpty && model.folderSelection.isEmpty)
+            TextAction(title: "Marker", symbol: "flag", help: "Add Marker at Playhead (M)") { model.addMarker(edit: true) }
             if model.project.inPoint != nil || model.project.outPoint != nil {
                 RangeReadout(model: model).padding(.leading, 4)
             }
@@ -189,6 +190,7 @@ struct ToggleChip: View {
 /// A plain text command button.
 struct TextAction: View {
     let title: String
+    var symbol: String? = nil
     let help: String
     let action: () -> Void
     @State private var hovering = false
@@ -196,13 +198,16 @@ struct TextAction: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(hovering ? Theme.text : Theme.textDim)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? Theme.hover : .clear))
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                if let symbol { Glyph(symbol: symbol, size: 10.5) }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(hovering ? Theme.text : Theme.textDim)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? Theme.hover : .clear))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.4)

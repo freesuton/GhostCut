@@ -1,4 +1,4 @@
-# GhostCut Windows 1.4.0 编辑器与 MCP
+# GhostCut Windows 1.4.1 编辑器与 MCP
 
 完整构建提供 50 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取活动工程、片段 ID、选区和当前版本。切换工程或其他人改动时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
 
@@ -57,6 +57,7 @@
 | Editor.usage Editor.folderFor | 素材使用次数及目录 | inspect_timeline.asset_id |
 | Editor.removeMedia | 从工程移除素材或引用目录 | media_action.action=remove |
 | Editor.contents | 素材库浏览与筛选 | media_action.action=browse |
+| Editor.nextFolderName Editor.createFolder Editor.renameFolder Editor.moveMediaToFolder Editor.moveFolderToFolder Editor.virtualFolders Editor.folderName Editor.parentFolder Editor.folderExists | 虚拟素材文件夹创建、重命名、移动与浏览 | media_action.action=browse |
 | Editor.add Editor.dropPreview | 放置素材、插入、预览放置位置 | add_clip media_action.action=place media_action.action=preview_placement |
 | Editor.trackAction | 轨道增删、锁定、隐藏、静音、独奏、增益和避让 | add_track set_track.locked set_track.hidden set_track.muted set_track.solo set_track.gain_db track_action.action=duck track_action.under track_action.gain_db track_action.action=delete |
 | Editor.clipValue | 音量和音视频淡化 | set_audio.gain_db set_audio.fade_in set_audio.fade_out |

@@ -135,42 +135,133 @@ struct MediaReveal: Equatable {
     let token = UUID()
 }
 
-/// The Media panel's folders, worked out from the project: the linked folders at the top, and inside
-/// each, the folders its files are in. A folder is named by its path.
+extension MediaBin {
+    static let tokenPrefix = "bin:"
+
+    static func token(_ id: UUID) -> String { tokenPrefix + id.uuidString }
+
+    static func id(from folder: String) -> UUID? {
+        guard folder.hasPrefix(tokenPrefix) else { return nil }
+        return UUID(uuidString: String(folder.dropFirst(tokenPrefix.count)))
+    }
+
+    static func isVirtual(_ folder: String) -> Bool { id(from: folder) != nil }
+}
+
+/// The Media panel's folders, worked out from the project: user-created virtual folders (bins)
+/// keyed by `"bin:<UUID>"`, and disk-linked folders keyed by their path.
 struct MediaTree {
     let roots: [MediaFolder]
-    /// For each library item in a linked folder, the folder its file is in.
+    let bins: [MediaBin]
+    private let binByID: [UUID: MediaBin]
+    /// For each library item in a virtual bin or linked folder, the folder token/path it sits in.
     private var place: [UUID: String] = [:]
 
     init(_ project: Project) {
         roots = (project.folders ?? []).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        for a in project.assets where project.linkedFolder(holding: a.path) != nil {
-            place[a.id] = (a.path as NSString).deletingLastPathComponent
+        bins = project.bins ?? []
+        var lookup: [UUID: MediaBin] = [:]
+        for b in bins { lookup[b.id] = b }
+        binByID = lookup
+        for a in project.assets {
+            if let bid = a.binID, lookup[bid] != nil {
+                place[a.id] = MediaBin.token(bid)
+            } else if project.linkedFolder(holding: a.path) != nil {
+                place[a.id] = (a.path as NSString).deletingLastPathComponent
+            }
         }
     }
 
     /// The folder an item is shown in; nil for the top of the panel.
     func folder(of asset: MediaAsset) -> String? { place[asset.id] }
 
+    func isVirtual(_ folder: String) -> Bool { MediaBin.id(from: folder).flatMap { binByID[$0] } != nil }
+
+    func bin(for folder: String) -> MediaBin? { MediaBin.id(from: folder).flatMap { binByID[$0] } }
+
     func root(of folder: String) -> MediaFolder? {
-        roots.filter { MediaFolder.contains($0.path, folder) }.max { $0.path.count < $1.path.count }
+        guard !MediaBin.isVirtual(folder) else { return nil }
+        return roots.filter { MediaFolder.contains($0.path, folder) }.max { $0.path.count < $1.path.count }
     }
 
-    /// Whether a folder can be shown: a linked folder, or a folder with something in it.
+    /// Whether `candidate` is `ancestor` or nested inside `ancestor` (cycle-safe).
+    func isDescendant(_ candidate: UUID, of ancestor: UUID) -> Bool {
+        var cur: UUID? = candidate
+        var seen = Set<UUID>()
+        while let id = cur, seen.insert(id).inserted {
+            if id == ancestor { return true }
+            cur = binByID[id]?.parentID
+        }
+        return false
+    }
+
+    func containsFolder(_ ancestor: String, _ target: String) -> Bool {
+        if let ancID = MediaBin.id(from: ancestor) {
+            guard let tgtID = MediaBin.id(from: target) else { return false }
+            return isDescendant(tgtID, of: ancID)
+        }
+        guard !MediaBin.isVirtual(target) else { return false }
+        return MediaFolder.contains(ancestor, target)
+    }
+
+    /// Parent folder token/path, or nil when already at top level.
+    func parent(of folder: String) -> String? {
+        if let b = bin(for: folder) {
+            guard let pid = b.parentID, binByID[pid] != nil, !isDescendant(pid, of: b.id) else { return nil }
+            return MediaBin.token(pid)
+        }
+        let t = trail(folder)
+        return t.count > 1 ? t[t.count - 2] : nil
+    }
+
+    /// Whether a folder can be shown: a virtual bin, a linked folder, or a disk subfolder with something in it.
     func exists(_ folder: String) -> Bool {
-        roots.contains { $0.path == folder } || place.values.contains { MediaFolder.contains(folder, $0) }
+        if let bid = MediaBin.id(from: folder) { return binByID[bid] != nil }
+        return roots.contains { $0.path == folder } || place.values.contains { !MediaBin.isVirtual($0) && MediaFolder.contains(folder, $0) }
     }
 
     /// The folders shown inside `folder` (nil: the top), in name order.
     func folders(in folder: String?) -> [String] {
-        guard let folder else { return roots.map(\.path) }
+        guard let folder else {
+            let topBins = bins.filter { b in
+                guard let pid = b.parentID else { return true }
+                return binByID[pid] == nil || isDescendant(pid, of: b.id)
+            }
+            let entries: [(token: String, name: String)] =
+                topBins.map { (MediaBin.token($0.id), $0.name) } + roots.map { ($0.path, $0.name) }
+            return entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.token)
+        }
+        if let bid = MediaBin.id(from: folder) {
+            guard binByID[bid] != nil else { return [] }
+            return bins.filter { $0.parentID == bid && !isDescendant(bid, of: $0.id) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .map { MediaBin.token($0.id) }
+        }
         var names = Set<String>()
         let prefix = folder + "/"
-        for p in place.values where p.hasPrefix(prefix) {
+        for p in place.values where !MediaBin.isVirtual(p) && p.hasPrefix(prefix) {
             if let first = p.dropFirst(prefix.count).split(separator: "/").first { names.insert(String(first)) }
         }
         // A linked folder inside this one's place on disk isn't possible (they're merged), so no roots here.
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { prefix + $0 }
+    }
+
+    /// All virtual bins in hierarchical display order with full labels (for "Move to Folder" menus).
+    func allBinsInOrder() -> [(bin: MediaBin, label: String)] {
+        var out: [(MediaBin, String)] = []
+        var visited = Set<UUID>()
+        func visit(_ parent: UUID?) {
+            let children = bins.filter { b in
+                if let parent { return b.parentID == parent }
+                return b.parentID == nil || binByID[b.parentID!] == nil || isDescendant(b.parentID!, of: b.id)
+            }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            for b in children where visited.insert(b.id).inserted {
+                out.append((b, label(MediaBin.token(b.id))))
+                visit(b.id)
+            }
+        }
+        visit(nil)
+        return out
     }
 
     /// The items shown directly in `folder` (nil: the top), in the library's order.
@@ -180,22 +271,30 @@ struct MediaTree {
 
     /// The items in a folder and every folder inside it.
     func assets(under folder: String, of all: [MediaAsset]) -> [MediaAsset] {
-        all.filter { place[$0.id].map { MediaFolder.contains(folder, $0) } == true }
+        all.filter { place[$0.id].map { containsFolder(folder, $0) } == true }
     }
 
     func count(under folder: String) -> Int {
-        place.values.filter { MediaFolder.contains(folder, $0) }.count
+        place.values.filter { containsFolder(folder, $0) }.count
     }
 
-    /// The folder's path in the panel: its linked folder's name and the folders inside, "B-roll / Drone".
+    /// The folder's path in the panel: "B-roll / Drone".
     func label(_ folder: String) -> String {
-        guard let r = root(of: folder) else { return URL(fileURLWithPath: folder).lastPathComponent }
-        let rest = folder.dropFirst(r.path.count).split(separator: "/").map(String.init)
-        return ([r.name] + rest).joined(separator: " / ")
+        trail(folder).map(name).joined(separator: " / ")
     }
 
     /// The folders from the top down to `folder`, for the path above the items.
     func trail(_ folder: String) -> [String] {
+        if let bid = MediaBin.id(from: folder), binByID[bid] != nil {
+            var out: [String] = []
+            var cur: UUID? = bid
+            var seen = Set<UUID>()
+            while let id = cur, let b = binByID[id], seen.insert(id).inserted {
+                out.append(MediaBin.token(id))
+                cur = b.parentID
+            }
+            return out.reversed()
+        }
         guard let r = root(of: folder) else { return [folder] }
         var out = [r.path]
         var p = r.path
@@ -206,5 +305,8 @@ struct MediaTree {
         return out
     }
 
-    func name(_ folder: String) -> String { URL(fileURLWithPath: folder).lastPathComponent }
+    func name(_ folder: String) -> String {
+        if let b = bin(for: folder) { return b.name }
+        return URL(fileURLWithPath: folder).lastPathComponent
+    }
 }

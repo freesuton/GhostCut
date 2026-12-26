@@ -46,8 +46,12 @@ if !FileManager.default.fileExists(atPath: result.path) {
     project.audioTracks[1].duckUnder = project.audioTracks[0].id
     project.audioTracks[1].duckDB = -14
     project.magicHistory = [MagicEntry(text: "Make a highlight cut", tab: "claude", date: Date(timeIntervalSinceReferenceDate: 700000000))]
-    let asset = MediaAsset(path: "/missing/旅行.mp4", name: "旅行.mp4", kind: .video,
+    let bRoll = MediaBin(name: "B-Roll", parentID: nil)
+    let drone = MediaBin(name: "Drone", parentID: bRoll.id)
+    project.bins = [bRoll, drone]
+    var asset = MediaAsset(path: "/missing/旅行.mp4", name: "旅行.mp4", kind: .video,
                            duration: 2, width: 320, height: 180, fps: 25, hasAudio: true)
+    asset.binID = drone.id
     let originalAsset = MediaAsset(path: "/missing/原片.mp4", name: "原片.mp4", kind: .video,
                                    duration: 2, width: 320, height: 180, fps: 25, hasAudio: true)
     project.assets = [asset, originalAsset]
@@ -115,6 +119,7 @@ if !FileManager.default.fileExists(atPath: result.path) {
     precondition(after.clips[3].eq == before.clips[1].eq && after.clips[3].fadeOutCurve == .smooth)
     precondition(after.fps == 25 && after.clips.count == 4)
     precondition(before.markers == after.markers && before.assets == after.assets)
+    precondition(before.bins == after.bins && after.bins?.count == 2 && after.assets[0].binID == after.bins?[1].id && after.assets[1].binID == nil)
     precondition(before.videoTracks == after.videoTracks && before.audioTracks == after.audioTracks)
     precondition(after.clips[0].id == before.clips[0].id && after.clips[0].linkID == before.clips[0].linkID)
     precondition(after.clips[2].linkID == after.clips[3].linkID && after.clips[2].linkID != after.clips[0].linkID)

@@ -59,7 +59,7 @@ public:
     Q_INVOKABLE bool open(QUrl url);
     Q_INVOKABLE void openRecent(int index);
     Q_INVOKABLE void clearRecent();
-    Q_INVOKABLE void handle(const QList<QUrl>& urls);
+    Q_INVOKABLE void handle(const QList<QUrl>& urls,QString targetFolder={});
     bool saveExisting() {
         return closing.isEmpty() && !quitting && !pages.at(active()).path.isEmpty() && save();
     }

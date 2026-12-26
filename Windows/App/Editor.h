@@ -70,7 +70,7 @@ public:
     bool write(const QString& path,const QString& base);
     void suspend();
     void resume();
-    bool blank() const {return library.isEmpty() && project.folders.isEmpty() && !duration() && timeline.state().markers.empty();}
+    bool blank() const {return library.isEmpty() && project.folders.isEmpty() && timeline.state().bins.empty() && !duration() && timeline.state().markers.empty();}
     Q_INVOKABLE void importFolder(QUrl folder);
     Q_INVOKABLE void reloadFolder(QString path);
     Q_INVOKABLE void locate(int index,QUrl url);
@@ -78,6 +78,15 @@ public:
     Q_INVOKABLE int usage(int index,QString folder) const;
     Q_INVOKABLE void removeMedia(int index,QString folder);
     Q_INVOKABLE QString folderFor(int index) const;
+    Q_INVOKABLE QString nextFolderName(QString parent={}) const;
+    Q_INVOKABLE QString createFolder(QString name={},QString parent={},QVariantList assetIndices={});
+    Q_INVOKABLE bool renameFolder(QString folder,QString name);
+    Q_INVOKABLE bool moveMediaToFolder(int index,QString targetFolder);
+    Q_INVOKABLE bool moveFolderToFolder(QString folder,QString targetFolder);
+    Q_INVOKABLE QVariantList virtualFolders() const;
+    Q_INVOKABLE QString folderName(QString folder) const;
+    Q_INVOKABLE QString parentFolder(QString folder) const;
+    Q_INVOKABLE bool folderExists(QString folder) const;
     bool indexing() const {return bool(sceneJob);}
     Q_INVOKABLE QVariantList contents(QString folder,QString query);
     ~Editor() override;
@@ -103,7 +112,7 @@ public:
     QUrl preview() const {return movie;}
     QUrl liveSource() const {return liveMovie;}
     QVariantMap previewInfo() const {return renderInfo;}
-    Q_INVOKABLE void importFiles(const QList<QUrl>& urls);
+    Q_INVOKABLE void importFiles(const QList<QUrl>& urls,QString targetFolder={});
     Q_INVOKABLE bool add(int index,int frame,int lane,int snap,int gate=-1);
     Q_INVOKABLE QVariantList dropPreview(int index,int frame,int lane,int snap,int gate);
     Q_INVOKABLE void trackAction(int lane,QString name,double value=0);
@@ -244,6 +253,7 @@ private:
     QList<Asset> library;
     QTemporaryDir cache;
     QQueue<QString> pending;
+    QMap<QString,QString> importBins;
     QList<QStringList> encoderFallback;
     QProcess probeJob, exportJob;
     QTimer debounce;

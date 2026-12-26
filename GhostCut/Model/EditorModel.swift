@@ -209,6 +209,101 @@ final class EditorModel: ObservableObject {
     var tickHandlers: [() -> Void] = []
     /// Set while something is being dragged out of the library.
     var dragPayload: DragPayload?
+    /// Media item(s) or virtual folder currently being dragged inside the Media panel.
+    var draggedAssetIDs: Set<UUID> = []
+    var draggedBinID: UUID?
+    /// Highlighted Media folder drop target key (`"bin:<UUID>"` or `"__back__"`) during an active drag.
+    @Published var mediaDropHoverKey: String?
+
+    var isInternalDrag: Bool { dragPayload != nil || !draggedAssetIDs.isEmpty || draggedBinID != nil }
+
+    func clearInternalDrag() {
+        dragPayload = nil
+        draggedAssetIDs = []
+        draggedBinID = nil
+        if mediaDropHoverKey != nil { mediaDropHoverKey = nil }
+    }
+
+    private struct MediaDropEntry {
+        weak var view: NSView?
+        var target: String?
+        var clipToList: Bool
+    }
+    private var mediaDropTargets: [String: MediaDropEntry] = [:]
+    private weak var mediaListClipView: NSView?
+
+    func registerMediaListClip(_ view: NSView?) {
+        mediaListClipView = view
+    }
+
+    func registerMediaDropTarget(key: String, target: String?, clipToList: Bool, view: NSView) {
+        mediaDropTargets[key] = MediaDropEntry(view: view, target: target, clipToList: clipToList)
+    }
+
+    func unregisterMediaDropTarget(key: String, view: NSView) {
+        if mediaDropTargets[key]?.view === view {
+            mediaDropTargets.removeValue(forKey: key)
+        }
+    }
+
+    /// The visible virtual folder (or Back header) under `windowPoint` in `window`, if any.
+    func mediaDropTarget(at windowPoint: NSPoint, in window: NSWindow?) -> (key: String, target: String?)? {
+        guard let window else { return nil }
+        let listRect: NSRect? = {
+            guard let v = mediaListClipView, v.window === window, !v.isHiddenOrHasHiddenAncestor else { return nil }
+            return v.convert(v.bounds, to: nil)
+        }()
+        for (key, entry) in mediaDropTargets {
+            guard let v = entry.view, v.window === window, !v.isHiddenOrHasHiddenAncestor else { continue }
+            var rect = v.convert(v.bounds, to: nil)
+            if entry.clipToList, let clip = listRect {
+                rect = rect.intersection(clip)
+            }
+            if !rect.isNull && rect.contains(windowPoint) {
+                return (key, entry.target)
+            }
+        }
+        return nil
+    }
+
+    func canAcceptMediaDrop(payload: String, target: String?) -> Bool {
+        if payload.hasPrefix("ghostcut:bin:") {
+            let raw = String(payload.dropFirst("ghostcut:bin:".count))
+            guard let draggedID = UUID(uuidString: raw) else { return false }
+            let tree = MediaTree(project)
+            if let target, let targetID = MediaBin.id(from: target) {
+                return !tree.isDescendant(targetID, of: draggedID) && tree.bin(for: MediaBin.token(draggedID))?.parentID != targetID
+            }
+            return tree.bin(for: MediaBin.token(draggedID))?.parentID != nil
+        }
+        if payload.hasPrefix("ghostcut:") {
+            let rest = String(payload.dropFirst("ghostcut:".count))
+            let ids = Set(rest.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
+            guard !ids.isEmpty else { return false }
+            let targetBinID = target.flatMap(MediaBin.id(from:))
+            return project.assets.contains { ids.contains($0.id) && $0.binID != targetBinID }
+        }
+        return false
+    }
+
+    @discardableResult
+    func performMediaDrop(payload: String, target: String?) -> Bool {
+        defer { clearInternalDrag() }
+        if payload.hasPrefix("ghostcut:bin:") {
+            let raw = String(payload.dropFirst("ghostcut:bin:".count))
+            guard let binID = UUID(uuidString: raw) else { return false }
+            moveVirtualFolder(binID, toFolder: target)
+            return true
+        }
+        if payload.hasPrefix("ghostcut:") {
+            let rest = String(payload.dropFirst("ghostcut:".count))
+            let ids = Set(rest.split(separator: ",").compactMap { UUID(uuidString: String($0)) })
+            guard !ids.isEmpty else { return false }
+            moveAssets(ids, toFolder: target)
+            return true
+        }
+        return false
+    }
 
     private var undoStack: [Project] = []
     private var redoStack: [Project] = []
@@ -934,7 +1029,8 @@ final class EditorModel: ObservableObject {
     }
     /// Nothing in it: opening something can use this tab rather than a new one.
     var isBlank: Bool {
-        !needsRestore && fileURL == nil && project.clips.isEmpty && project.assets.isEmpty && (project.folders ?? []).isEmpty
+        !needsRestore && fileURL == nil && project.clips.isEmpty && project.assets.isEmpty
+            && (project.folders ?? []).isEmpty && (project.bins ?? []).isEmpty
     }
 
     // MARK: Tabs in the background
@@ -1065,6 +1161,9 @@ final class EditorModel: ObservableObject {
         // Magic's prompt history isn't undone either.
         prev.magicHistory = project.magicHistory
         project = prev
+        if let open = mediaFolder, !MediaTree(project).exists(open) { mediaFolder = nil }
+        let tree = MediaTree(project)
+        folderSelection = folderSelection.filter { tree.exists($0) }
         didChange()
     }
 
@@ -1078,11 +1177,16 @@ final class EditorModel: ObservableObject {
         p.pruneFolders(keeping: importing)
     }
 
-    /// The library now, with any items from `earlier` that are missing put back where they were.
+    /// The library now, with any items from `earlier` that are missing put back where they were,
+    /// and each item's virtual folder assignment restored from `earlier`.
     private static func restoring(_ earlier: [MediaAsset], into now: [MediaAsset]) -> [MediaAsset] {
         let current = Dictionary(now.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let earlierIDs = Set(earlier.map(\.id))
-        return earlier.map { current[$0.id] ?? $0 } + now.filter { !earlierIDs.contains($0.id) }
+        return earlier.map { old in
+            var asset = current[old.id] ?? old
+            asset.binID = old.binID
+            return asset
+        } + now.filter { !earlierIDs.contains($0.id) }
     }
 
     func redo() {
@@ -1090,12 +1194,21 @@ final class EditorModel: ObservableObject {
         guard var next = redoStack.popLast() else { return }
         let known = redoKnown.popLast() ?? []
         undoStack.append(project)
-        // Items the step deleted go again; everything else in the library stays as it is now.
+        // Items the step deleted go again; everything else in the library stays as it is now,
+        // with each item's virtual folder assignment restored from `next`.
         let deleted = known.subtracting(next.assets.map(\.id))
-        next.assets = project.assets.filter { !deleted.contains($0.id) }
+        let nextBins = Dictionary(next.assets.map { ($0.id, $0.binID) }, uniquingKeysWith: { a, _ in a })
+        next.assets = project.assets.filter { !deleted.contains($0.id) }.map { item in
+            var updated = item
+            if let bin = nextBins[item.id] { updated.binID = bin }
+            return updated
+        }
         Self.keepFolders(&next, from: project, importing: importingFolders)
         next.magicHistory = project.magicHistory
         project = next
+        if let open = mediaFolder, !MediaTree(project).exists(open) { mediaFolder = nil }
+        let tree = MediaTree(project)
+        folderSelection = folderSelection.filter { tree.exists($0) }
         didChange()
     }
 
@@ -1221,15 +1334,17 @@ final class EditorModel: ObservableObject {
     /// The marker the timeline is showing its panel for.
     @Published var editingMarker: UUID?
 
-    /// Adds a marker at the playhead, or opens the one already there.
-    func addMarker() {
-        let t = project.snapFrame(playhead)
+    /// Adds a marker at `time` (or the playhead), or opens the one already there.
+    /// When `edit` is true, opens the marker popover immediately so the user can name and colour it.
+    func addMarker(at time: Double? = nil, edit: Bool = false) {
+        let t = project.snapFrame(max(0, time ?? playhead))
         if let here = project.markerList.first(where: { abs($0.time - t) < 0.5 / project.fps }) {
             editingMarker = here.id
             return
         }
         let m = Marker(time: t, name: "Marker \((project.markers?.count ?? 0) + 1)")
         mutate { p in p.markers = (p.markers ?? []) + [m] }
+        if edit { editingMarker = m.id }
     }
 
     func updateMarker(_ id: UUID, _ change: (inout Marker) -> Void) {
@@ -1621,13 +1736,14 @@ final class EditorModel: ObservableObject {
         panel.allowedContentTypes = Self.importTypes
         panel.prompt = "Import"
         guard panel.runModal() == .OK else { return }
-        importFiles(panel.urls)
+        let targetBin = mediaFolder.flatMap(MediaBin.id(from:))
+        importFiles(panel.urls, intoBin: targetBin)
     }
 
     /// `offerMatch` asks about matching the sequence to the first video; off for imports by an agent.
     /// A folder brings in everything in it (and in the folders inside it) and stays linked to it: the Media
     /// panel shows it as a folder, and files added to it later come in too.
-    func importFiles(_ urls: [URL], offerMatch offer: Bool = true, then completion: (([MediaAsset]) -> Void)? = nil) {
+    func importFiles(_ urls: [URL], offerMatch offer: Bool = true, intoBin targetBin: UUID? = nil, then completion: (([MediaAsset]) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
         importCount += 1
         Task {
@@ -1650,6 +1766,9 @@ final class EditorModel: ObservableObject {
             }
             importCount += files.count
             importCount -= 1
+            let resolvedBin = targetBin.flatMap { bid in
+                (project.bins ?? []).contains { $0.id == bid } ? bid : nil
+            }
             var imported: [MediaAsset] = []
             var failed: [String] = []
             for path in files {
@@ -1663,6 +1782,9 @@ final class EditorModel: ObservableObject {
                 defer { pendingImports.remove(path) }
                 if var asset = await media.importFile(URL(fileURLWithPath: path)) {
                     asset.bookmark = Bookmark.make(path)
+                    if let resolvedBin, linked.isEmpty, project.linkedFolder(holding: path) == nil {
+                        asset.binID = resolvedBin
+                    }
                     project.assets.append(asset)
                     isDirty = true
                     imported.append(asset)
@@ -2028,22 +2150,122 @@ final class EditorModel: ObservableObject {
 
     func removeAsset(_ id: UUID) { removeAssets([id]) }
 
+    // MARK: Virtual Folders (Bins)
+
+    func nextVirtualFolderName(in parentID: UUID?) -> String {
+        let siblings = Set((project.bins ?? []).filter { $0.parentID == parentID }.map { $0.name.lowercased() })
+        if !siblings.contains("untitled folder") { return "Untitled Folder" }
+        var n = 2
+        while siblings.contains("untitled folder \(n)") { n += 1 }
+        return "Untitled Folder \(n)"
+    }
+
+    @discardableResult
+    func createVirtualFolder(named rawName: String? = nil, in parentFolder: String? = nil, moving assetIDs: Set<UUID> = []) -> UUID {
+        let parentID = parentFolder.flatMap(MediaBin.id(from:)).flatMap { pid in
+            (project.bins ?? []).contains { $0.id == pid } ? pid : nil
+        }
+        let trimmed = rawName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = trimmed.isEmpty ? nextVirtualFolderName(in: parentID) : trimmed
+        let bin = MediaBin(name: name, parentID: parentID)
+        mutate { p in
+            var bins = p.bins ?? []
+            bins.append(bin)
+            p.bins = bins
+            if !assetIDs.isEmpty {
+                for i in p.assets.indices where assetIDs.contains(p.assets[i].id) {
+                    p.assets[i].binID = bin.id
+                }
+            }
+        }
+        let token = MediaBin.token(bin.id)
+        if mediaFolder != parentFolder {
+            mediaFolder = parentID.map(MediaBin.token)
+        }
+        mediaSelection = []
+        folderSelection = [token]
+        incomingSelection = []
+        mediaAnchor = .folder(token)
+        mediaReveal = MediaReveal(target: .folder(token))
+        return bin.id
+    }
+
+    func renameVirtualFolder(_ id: UUID, to rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty,
+              let current = (project.bins ?? []).first(where: { $0.id == id }),
+              current.name != name else { return }
+        mutate { p in
+            guard var bins = p.bins, let idx = bins.firstIndex(where: { $0.id == id }) else { return }
+            bins[idx].name = name
+            p.bins = bins
+        }
+    }
+
+    func moveAssets(_ ids: Set<UUID>, toFolder target: String?) {
+        guard !ids.isEmpty else { return }
+        let targetBinID: UUID?
+        if let target {
+            guard let bid = MediaBin.id(from: target), (project.bins ?? []).contains(where: { $0.id == bid }) else { return }
+            targetBinID = bid
+        } else {
+            targetBinID = nil
+        }
+        let changed = project.assets.contains { ids.contains($0.id) && $0.binID != targetBinID }
+        guard changed else { return }
+        mutate { p in
+            for i in p.assets.indices where ids.contains(p.assets[i].id) {
+                p.assets[i].binID = targetBinID
+            }
+        }
+        if mediaFolder != target {
+            mediaSelection.subtract(ids)
+        }
+    }
+
+    func moveVirtualFolder(_ id: UUID, toFolder target: String?) {
+        let tree = MediaTree(project)
+        guard let bin = (project.bins ?? []).first(where: { $0.id == id }) else { return }
+        let targetBinID: UUID?
+        if let target {
+            guard let bid = MediaBin.id(from: target),
+                  (project.bins ?? []).contains(where: { $0.id == bid }),
+                  !tree.isDescendant(bid, of: id) else { return }
+            targetBinID = bid
+        } else {
+            targetBinID = nil
+        }
+        guard bin.parentID != targetBinID else { return }
+        mutate { p in
+            guard var bins = p.bins, let idx = bins.firstIndex(where: { $0.id == id }) else { return }
+            bins[idx].parentID = targetBinID
+            p.bins = bins
+        }
+        if mediaFolder != target {
+            folderSelection.remove(MediaBin.token(id))
+        }
+    }
+
     /// Takes items out of the project (the files stay where they are), with any clips that use them.
-    /// One undo brings them all back. Asks first when that would take clips off the timeline.
-    /// `folders`: whole folders in the Media panel going too, with everything in them.
+    /// Deleting a user-created virtual folder removes the folder and moves its media up to the parent
+    /// folder (or top level), keeping the media and timeline clips intact. One undo brings everything back.
     func removeAssets(_ picked: Set<UUID>, folders: Set<String> = []) {
         let tree = MediaTree(project)
-        let inFolders = Set(folders.flatMap { tree.assets(under: $0, of: project.assets).map(\.id) })
-        // Items picked on their own (not in a folder that's going).
-        let loose = picked.subtracting(inFolders)
-        let ids = loose.union(inFolders)
-        if ids.isEmpty {
-            // Folders with nothing in them (missing ones, say): just let go.
-            guard !folders.isEmpty else { return }
-            project.folders?.removeAll { folders.contains($0.path) }
+        let virtualIDs = Set(folders.compactMap(MediaBin.id(from:)).filter { id in
+            (project.bins ?? []).contains { $0.id == id }
+        })
+        let diskFolders = folders.filter { !MediaBin.isVirtual($0) }
+        let inDiskFolders = Set(diskFolders.flatMap { tree.assets(under: $0, of: project.assets).map(\.id) })
+        // Items picked on their own (not in a disk folder that's going).
+        let loose = picked.subtracting(inDiskFolders)
+        let ids = loose.union(inDiskFolders)
+        if ids.isEmpty && virtualIDs.isEmpty {
+            // Disk folders with nothing in them (missing ones, say): just let go.
+            guard !diskFolders.isEmpty else { return }
+            project.folders?.removeAll { diskFolders.contains($0.path) }
             project.pruneFolders(keeping: importingFolders)
             isDirty = true
-            folderSelection.subtract(folders)
+            folderSelection.subtract(diskFolders)
             objectWillChange.send()
             return
         }
@@ -2051,10 +2273,10 @@ final class EditorModel: ObservableObject {
         // A video and its linked sound count as one clip, as they look on the timeline.
         let clipCount = Set(used.map { $0.linkID ?? $0.id }).count
         if !used.isEmpty {
-            let names = project.assets.filter { loose.contains($0.id) }.map(\.name) + folders.map { tree.name($0) }
+            let names = project.assets.filter { loose.contains($0.id) }.map(\.name) + diskFolders.map { tree.name($0) }
             let alert = GhostCutAlert()
             alert.messageText = names.count == 1
-                ? (folders.isEmpty ? "Delete “\(names[0])”?" : "Delete the folder “\(names[0])”?")
+                ? (diskFolders.isEmpty ? "Delete “\(names[0])”?" : "Delete the folder “\(names[0])”?")
                 : "Delete \(names.count) items?"
             alert.informativeText = "\(clipCount) clip\(clipCount == 1 ? " on the timeline uses" : "s on the timeline use") \(names.count == 1 ? "it" : "them") and will be deleted too. The files stay on your Mac, and Undo brings everything back."
             alert.addButton(withTitle: "Delete")
@@ -2063,9 +2285,31 @@ final class EditorModel: ObservableObject {
         }
         let importing = importingFolders
         mutate { p in
+            if !virtualIDs.isEmpty, let currentBins = p.bins {
+                let currentTree = MediaTree(p)
+                let doomed = Set(currentBins.filter { b in
+                    virtualIDs.contains { currentTree.isDescendant(b.id, of: $0) }
+                }.map(\.id))
+                func survivingParent(of bid: UUID) -> UUID? {
+                    var cur = currentBins.first { $0.id == bid }?.parentID
+                    var seen = Set<UUID>()
+                    while let id = cur, seen.insert(id).inserted {
+                        if !doomed.contains(id) { return id }
+                        cur = currentBins.first { $0.id == id }?.parentID
+                    }
+                    return nil
+                }
+                for i in p.assets.indices {
+                    if let bid = p.assets[i].binID, doomed.contains(bid) {
+                        p.assets[i].binID = survivingParent(of: bid)
+                    }
+                }
+                let remaining = currentBins.filter { !doomed.contains($0.id) }
+                p.bins = remaining.isEmpty ? nil : remaining
+            }
             // Files in a linked folder are left out of it from now on, so they don't come back.
             var hidden = p.hiddenMedia ?? []
-            for folder in folders {
+            for folder in diskFolders {
                 if p.folders?.contains(where: { $0.path == folder }) == true {
                     p.folders?.removeAll { $0.path == folder }
                 } else {
@@ -2079,12 +2323,13 @@ final class EditorModel: ObservableObject {
             p.pruneFolders(keeping: importing)
         }
         mediaSelection.subtract(ids)
-        folderSelection = folderSelection.filter { f in !folders.contains { MediaFolder.contains($0, f) } }
-        if let open = mediaFolder, !MediaTree(project).exists(open) {
-            // Back up to the nearest folder that's still there.
-            let tree = MediaTree(project)
+        let afterTree = MediaTree(project)
+        folderSelection = folderSelection.filter { afterTree.exists($0) }
+        if let open = mediaFolder, !afterTree.exists(open) {
             var up: String? = open
-            while let u = up, !tree.exists(u) { up = tree.root(of: u) == nil ? nil : (u as NSString).deletingLastPathComponent }
+            while let u = up, !afterTree.exists(u) {
+                up = tree.parent(of: u)
+            }
             mediaFolder = up
         }
         selection = selection.filter { project.clip($0) != nil }
@@ -3184,7 +3429,7 @@ final class EditorModel: ObservableObject {
     func handleOpen(_ urls: [URL]) {
         for project in urls where Self.isProjectFile(project) { Workspace.shared.open(project) }
         let media = urls.filter { !Self.isProjectFile($0) }
-        if !media.isEmpty { importFiles(media) }
+        if !media.isEmpty { importFiles(media, intoBin: mediaFolder.flatMap(MediaBin.id(from:))) }
         NSApp.activate()
     }
 

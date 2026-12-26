@@ -160,11 +160,25 @@ bool Project::read(const QString& path,const QString& base,gc::Timeline& timelin
         }
         hidden.append(entry);
     }
+    QSet<QString> validBins;
+    for (auto value:p["bins"].toArray()) {
+        auto b=value.toObject();
+        auto id=uid(b["id"]);
+        auto name=b["name"].toString().trimmed();
+        if (!legal(id) || name.isEmpty() || validBins.contains(id)) return false;
+        auto parent=uid(b["parentID"]);
+        if (!parent.isEmpty() && !legal(parent)) return false;
+        validBins.insert(id);
+        state.bins.push_back({id.toStdString(),name.toStdString(),parent.toStdString()});
+    }
     for (auto value:p["assets"].toArray()) {
         Asset a;
         auto obj=value.toObject(); auto id=uid(obj["id"]);
         if (!legal(id) || assets.contains(id) || obj["path"].toString().isEmpty()) return false;
-        assets[id]=int(library.size());
+        const int idx=int(library.size());
+        assets[id]=idx;
+        auto bid=uid(obj["binID"]);
+        if (!bid.isEmpty() && validBins.contains(bid)) state.assetBins[idx]=bid.toStdString();
         a.metadata=obj; a.name=obj["name"].toString(); a.path=resolve(obj,base);
         a.missing=!QFileInfo(a.path).isFile();
         a.still=obj["kind"]=="image"; a.video=a.still || obj["kind"]=="video";
@@ -320,6 +334,17 @@ bool Project::write(const QString& path,const QString& base,const gc::State& sta
         stamp(f,dir,base);dirs.append(f);
     }
     p["folders"]=dirs; p["hiddenMedia"]=QJsonArray::fromStringList(excluded);
+    QSet<QString> liveBins;
+    QJsonArray binsJson;
+    for (const auto& b:state.bins) {
+        const auto id=QString::fromStdString(b.id);
+        liveBins.insert(id);
+        QJsonObject obj{{"id",id},{"name",QString::fromStdString(b.name)}};
+        if (!b.parent.empty()) obj["parentID"]=QString::fromStdString(b.parent);
+        binsJson.append(obj);
+    }
+    if (binsJson.isEmpty()) p.remove("bins");
+    else p["bins"]=binsJson;
     for (int i=0;i<library.size();++i) {
         if (state.removedAssets.contains(i)) continue;
         const auto& a=library.at(i);
@@ -328,6 +353,12 @@ bool Project::write(const QString& path,const QString& base,const gc::State& sta
         stamp(obj,a.path,base);
         obj["name"]=a.name;obj["kind"]=a.still?"image":a.video?"video":"audio";
         obj["hasAudio"]=a.audio;
+        auto bit=state.assetBins.find(i);
+        if (bit!=state.assetBins.end()) {
+            const auto bid=QString::fromStdString(bit->second);
+            if (liveBins.contains(bid)) obj["binID"]=bid;
+            else obj.remove("binID");
+        } else obj.remove("binID");
         for (auto field:{"width","height","fps"}) if (!obj.contains(field)) obj[field]=0;
         media.append(obj);
     }

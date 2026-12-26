@@ -213,12 +213,139 @@ ApplicationWindow {
         if(entry.index>=0) locate(entry.index)
         else {locatingFolder=entry.path;findFolder.open()}
     }
+    function promptNewFolder(parentFolder, moveAssets) {
+        if (editor.restricted) return
+        folderDialog.mode="create"
+        folderDialog.targetFolder=parentFolder||""
+        folderDialog.moveAssets=moveAssets||[]
+        folderDialog.title=(folderDialog.moveAssets.length>0)?"New Folder with Selection":"New Folder"
+        folderNameField.text=editor.nextFolderName(folderDialog.targetFolder)
+        folderDialog.open()
+        folderNameField.forceActiveFocus()
+        folderNameField.selectAll()
+    }
+    function promptRenameFolder(folderPath, currentName) {
+        if (editor.restricted || !folderPath) return
+        folderDialog.mode="rename"
+        folderDialog.targetFolder=folderPath
+        folderDialog.moveAssets=[]
+        folderDialog.title="Rename Folder"
+        folderNameField.text=currentName||editor.folderName(folderPath)
+        folderDialog.open()
+        folderNameField.forceActiveFocus()
+        folderNameField.selectAll()
+    }
+    Dialog {
+        id:folderDialog;objectName:"folderNameDialog";anchors.centerIn:Overlay.overlay;modal:true;width:320
+        property string mode:"create"
+        property string targetFolder:""
+        property var moveAssets:[]
+        title:"New Folder"
+        contentItem:TextField {
+            id:folderNameField;objectName:"folderNameField"
+            selectByMouse:true;placeholderText:"Folder Name"
+            color:uiTheme.text;placeholderTextColor:uiTheme.textFaint
+            background:Rectangle {radius:6;color:uiTheme.field;border.color:uiTheme.accent}
+            onAccepted:folderDialog.accept()
+        }
+        onAccepted:{
+            const n=folderNameField.text.trim()
+            if (!n) return
+            if (mode==="create") editor.createFolder(n,targetFolder,moveAssets)
+            else if (mode==="rename") editor.renameFolder(targetFolder,n)
+        }
+        footer:DialogButtonBox {
+            Tool {text:"Cancel";onClicked:folderDialog.reject()}
+            Tool {objectName:"folderConfirmButton";text:folderDialog.mode==="rename"?"Rename":"Create";primary:true;onClicked:folderDialog.accept()}
+        }
+    }
+    Menu {
+        id:libraryMenu;objectName:"libraryMenu"
+        MenuItem {
+            text:"New Folder…"
+            enabled:!editor.restricted && (root.folder==="" || root.folder.startsWith("bin:"))
+            onTriggered:root.promptNewFolder(root.folder,[])
+        }
+        MenuSeparator {}
+        MenuItem {text:"Import Media…";enabled:!editor.restricted;onTriggered:picker.open()}
+        MenuItem {text:"Import Folder…";enabled:!editor.restricted;onTriggered:{root.locatingFolder="";findFolder.open()}}
+    }
     Menu {
         id:assetMenu
         property var entry:({})
+        property var moveTargets:[]
+        readonly property bool isVirtualDir:assetMenu.entry.index===-1 && !!assetMenu.entry.virtual
+        readonly property bool isDiskDir:assetMenu.entry.index===-1 && !assetMenu.entry.virtual
+        function openFor(item) {
+            entry=item
+            const all=editor.virtualFolders()
+            if (item.index===-1 && item.virtual) {
+                const byPath={}
+                for (const b of all) byPath[b.path]=b
+                const isDesc=p=>{
+                    const seen={}
+                    let cur=p
+                    while (cur && !seen[cur]) {
+                        if (cur===item.path) return true
+                        seen[cur]=true
+                        cur=byPath[cur]?.parent||""
+                    }
+                    return false
+                }
+                moveTargets=all.filter(b=>!isDesc(b.path))
+            } else {
+                moveTargets=all
+            }
+            popup()
+        }
         MenuItem {text:"Locate…";visible:!!assetMenu.entry.missing;height:visible?implicitHeight:0;onTriggered:root.findEntry(assetMenu.entry)}
+        MenuItem {text:"Open";visible:assetMenu.entry.index===-1 && !assetMenu.entry.missing;height:visible?implicitHeight:0;onTriggered:root.browse(assetMenu.entry.path)}
         MenuItem {
-            text:"Reload Folder from Disk";visible:assetMenu.entry.index===-1 && !editor.restricted;height:visible?implicitHeight:0
+            text:"New Subfolder…";visible:assetMenu.isVirtualDir && !editor.restricted;height:visible?implicitHeight:0
+            onTriggered:root.promptNewFolder(assetMenu.entry.path,[])
+        }
+        MenuItem {
+            text:"Rename…";visible:assetMenu.isVirtualDir && !editor.restricted;height:visible?implicitHeight:0
+            onTriggered:root.promptRenameFolder(assetMenu.entry.path,assetMenu.entry.name)
+        }
+        Menu {
+            id:moveFolderMenu;title:"Move to Folder"
+            enabled:!editor.restricted && (assetMenu.entry.index>=0 || assetMenu.isVirtualDir)
+            MenuItem {
+                text:"Media (Top Level)"
+                visible:assetMenu.entry.index>=0 ? editor.folderFor(assetMenu.entry.index).startsWith("bin:")
+                        : (assetMenu.isVirtualDir && editor.parentFolder(assetMenu.entry.path)!=="")
+                height:visible?implicitHeight:0
+                onTriggered:{
+                    if (assetMenu.entry.index>=0) editor.moveMediaToFolder(assetMenu.entry.index,"")
+                    else editor.moveFolderToFolder(assetMenu.entry.path,"")
+                }
+            }
+            Instantiator {
+                model:assetMenu.moveTargets
+                delegate:MenuItem {
+                    required property var modelData
+                    text:modelData.label
+                    enabled:assetMenu.entry.index>=0
+                        ? editor.folderFor(assetMenu.entry.index)!==modelData.path
+                        : editor.parentFolder(assetMenu.entry.path)!==modelData.path
+                    onTriggered:{
+                        if (assetMenu.entry.index>=0) editor.moveMediaToFolder(assetMenu.entry.index,modelData.path)
+                        else editor.moveFolderToFolder(assetMenu.entry.path,modelData.path)
+                    }
+                }
+                onObjectAdded:(index,obj)=>moveFolderMenu.insertItem(index+1,obj)
+                onObjectRemoved:(index,obj)=>moveFolderMenu.removeItem(obj)
+            }
+            MenuSeparator {visible:assetMenu.entry.index>=0;height:visible?implicitHeight:0}
+            MenuItem {
+                text:"New Folder with Selection…"
+                visible:assetMenu.entry.index>=0;height:visible?implicitHeight:0
+                onTriggered:root.promptNewFolder(root.folder.startsWith("bin:")?root.folder:"", [assetMenu.entry.index])
+            }
+        }
+        MenuItem {
+            text:"Reload Folder from Disk";visible:assetMenu.isDiskDir && !editor.restricted;height:visible?implicitHeight:0
             onTriggered:editor.reloadFolder(assetMenu.entry.path)
         }
         MenuItem {
@@ -297,8 +424,7 @@ ApplicationWindow {
     property string locatingFolder:""
     readonly property var tab:workspace.tabs[workspace.active]||{}
     function upFolder() {
-        if (workspace.editor.folders.includes(folder)) folder=""
-        else folder=folder.substring(0,folder.lastIndexOf("/"))
+        folder=workspace.editor.parentFolder(folder)
         query.clear()
     }
     function browse(path) {folder=path;query.clear();bin.positionViewAtBeginning();library.forceActiveFocus()}
@@ -508,7 +634,7 @@ ApplicationWindow {
     FileDialog {
         id:picker; fileMode:FileDialog.OpenFiles
         nameFilters:["Media (*.mp4 *.mov *.m4v *.mkv *.webm *.avi *.mp3 *.wav *.m4a *.aac *.flac *.ogg *.png *.jpg *.jpeg *.webp *.bmp)", "All files (*)"]
-        onAccepted:workspace.handle(selectedFiles)
+        onAccepted:workspace.handle(selectedFiles,root.folder)
     }
     function chooseOutput() {
         player.pause()
@@ -517,6 +643,9 @@ ApplicationWindow {
     ExportPanel {id:exportPanel;appRoot:root}
     Connections {
         target:editor
+        function onAssetsChanged() {
+            if (root.folder && !editor.folderExists(root.folder)) root.folder=""
+        }
         function onChanged() {
             if (root.frame>editor.duration) root.frame=editor.duration
             if (editor.selected || !editor.captionTrack.style) root.captionKey=""
@@ -708,7 +837,7 @@ ApplicationWindow {
     Timer {id:stopAudio;interval:80;onTriggered:snippet.pause()}
     function keys(action) {return workspace.shortcuts[action]??Mac.keys[action]?.defaults??[]}
     function hint(action) {return keys(action)[0]||""}
-    readonly property bool keysEnabled:!magicPanel.visible && !exportPanel.visible && !matchBox.visible && !reanalyze.visible && !timeline.dialogOpen && !root.typing && !quitDialog.visible && !settings.visible && !aboutDialog.visible && !warning.visible && !offline.visible && !removeDialog.visible
+    readonly property bool keysEnabled:!magicPanel.visible && !exportPanel.visible && !matchBox.visible && !reanalyze.visible && !timeline.dialogOpen && !root.typing && !quitDialog.visible && !settings.visible && !aboutDialog.visible && !warning.visible && !offline.visible && !removeDialog.visible && !folderDialog.visible
     component Key:Shortcut {required property string action;sequences:root.keys(action);enabled:root.keysEnabled}
     Shortcut {sequence:"Ctrl+C";enabled:root.keysEnabled;onActivated:workspace.copyClips(false)}
     Shortcut {sequence:"Ctrl+X";enabled:root.keysEnabled;onActivated:workspace.copyClips(true)}
@@ -760,7 +889,7 @@ ApplicationWindow {
     Key {action:"zoomOut";onActivated:timeline.zoomBy(1/1.5)}
     DropArea {
         anchors.fill:parent;keys:["text/uri-list"]
-        onDropped:drop=>{if(drop.hasUrls)workspace.handle(drop.urls)}
+        onDropped:drop=>{if(drop.hasUrls)workspace.handle(drop.urls,root.folder)}
     }
     component Grip:Rectangle {
         implicitWidth:2;implicitHeight:3
@@ -816,17 +945,43 @@ ApplicationWindow {
                     color:uiTheme.panel
                     ColumnLayout {
                         anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:12;spacing:0
-                        RowLayout {
-                            Layout.preferredHeight:44
-                            Tool {visible:!!root.folder;text:"‹";hint:"Back";flatStyle:true;onClicked:root.upFolder()}
-                            LabelText {Layout.maximumWidth:library.width-100;text:root.folder?root.folder.split("/").pop().toUpperCase():"MEDIA";leftPadding:4;font.pixelSize:10;font.letterSpacing:1.6;font.bold:true}
-                            Item {Layout.fillWidth:true}
-                            BusyIndicator {visible:editor.importing || editor.indexing;running:visible;Layout.preferredWidth:16;Layout.preferredHeight:16}
-                            Tool {iconName:"import";flatStyle:true;hint:"Import Media "+root.hint("importMedia");onClicked:picker.open()}
+                        Item {
+                            id:libraryHeader;Layout.fillWidth:true;Layout.preferredHeight:44
+                            Rectangle {
+                                anchors.fill:parent;anchors.topMargin:5;anchors.bottomMargin:5;radius:6
+                                color:headerDrop.containsDrag?Qt.rgba(0.67,0.26,0.16,0.22):"transparent"
+                                border.color:headerDrop.containsDrag?uiTheme.accent:"transparent"
+                            }
+                            DropArea {
+                                id:headerDrop;anchors.fill:parent;keys:["mediaItem"]
+                                enabled:root.folder.startsWith("bin:") && !editor.restricted
+                                onDropped:drop=>{
+                                    const up=editor.parentFolder(root.folder)
+                                    const fp=ghost.folderPath
+                                    const idx=ghost.mediaIndex
+                                    drop.accept()
+                                    if (fp) Qt.callLater(()=>editor.moveFolderToFolder(fp,up))
+                                    else if (idx>=0) Qt.callLater(()=>editor.moveMediaToFolder(idx,up))
+                                }
+                            }
+                            RowLayout {
+                                anchors.fill:parent;spacing:4
+                                Tool {objectName:"mediaBackButton";visible:!!root.folder;text:"‹";hint:"Back";flatStyle:true;onClicked:root.upFolder()}
+                                LabelText {Layout.maximumWidth:library.width-124;text:(editor.assets.length>=0 && root.folder)?editor.folderName(root.folder).toUpperCase():"MEDIA";leftPadding:4;font.pixelSize:10;font.letterSpacing:1.6;font.bold:true}
+                                Item {Layout.fillWidth:true}
+                                BusyIndicator {visible:editor.importing || editor.indexing;running:visible;Layout.preferredWidth:16;Layout.preferredHeight:16}
+                                Tool {
+                                    objectName:"newFolderButton";iconName:"folderAdd";flatStyle:true
+                                    enabled:!editor.restricted && (root.folder==="" || root.folder.startsWith("bin:"))
+                                    hint:enabled?"New Folder":"Disk-linked folders mirror your drive"
+                                    onClicked:root.promptNewFolder(root.folder,[])
+                                }
+                                Tool {iconName:"import";flatStyle:true;hint:"Import Media "+root.hint("importMedia");onClicked:picker.open()}
+                            }
                         }
                         TextField {
                             id:query;objectName:"search";Layout.fillWidth:true;implicitHeight:27;leftPadding:25
-                            placeholderText:"Search";placeholderTextColor:uiTheme.textFaint
+                            placeholderText:root.folder?"Search folder":"Search";placeholderTextColor:uiTheme.textFaint
                             color:uiTheme.text;font.pixelSize:12;selectByMouse:true
                             background:Rectangle {radius:6;color:uiTheme.field}
                             Glyph {x:7;anchors.verticalCenter:parent.verticalCenter;width:12;height:12;symbol:"search";ink:uiTheme.textFaint}
@@ -840,24 +995,65 @@ ApplicationWindow {
                             property var matches:{const a=editor.assets;return editor.contents(root.folder,query.text)}
                             model:matches.length
                             ScrollBar.vertical:ScrollBar {}
+                            MouseArea {
+                                anchors.fill:parent;z:-1;acceptedButtons:Qt.RightButton|Qt.LeftButton
+                                onClicked:e=>{
+                                    library.forceActiveFocus()
+                                    if (e.button===Qt.RightButton) libraryMenu.popup()
+                                }
+                            }
                             delegate:Rectangle {
                                 id:card;required property int index
                                 property var entry:bin.matches[index]||{}
                                 property int key:entry.index??-1
                                 property bool directory:key===-1
+                                property bool virtualDir:directory && !!entry.virtual
                                 objectName:directory?"folder"+index:"card"+key
                                 property var info:directory?entry:editor.assets[key]||{}
                                 width:bin.cellWidth-2;height:bin.cellHeight-4;radius:7
-                                color:!directory && root.assetIndex===key?uiTheme.well:mouse.containsMouse?uiTheme.raised:"transparent"
+                                readonly property bool dropActive:folderDrop.containsDrag || folderUrlDrop.containsDrag
+                                color:dropActive?Qt.rgba(0.67,0.26,0.16,0.22):!directory && root.assetIndex===key?uiTheme.well:mouse.containsMouse?uiTheme.raised:"transparent"
+                                border.color:dropActive?uiTheme.accent:"transparent"
+                                border.width:dropActive?1.5:0
+                                DropArea {
+                                    id:folderDrop;anchors.fill:parent
+                                    enabled:card.virtualDir && !editor.restricted
+                                    keys:["mediaItem"]
+                                    onDropped:drop=>{
+                                        const target=card.entry.path
+                                        if (ghost.folderPath && ghost.folderPath!==target) {
+                                            const fp=ghost.folderPath
+                                            drop.accept()
+                                            Qt.callLater(()=>editor.moveFolderToFolder(fp,target))
+                                        } else if (ghost.mediaIndex>=0) {
+                                            const idx=ghost.mediaIndex
+                                            drop.accept()
+                                            Qt.callLater(()=>editor.moveMediaToFolder(idx,target))
+                                        }
+                                    }
+                                }
+                                DropArea {
+                                    id:folderUrlDrop;anchors.fill:parent
+                                    enabled:card.virtualDir && !editor.restricted
+                                    keys:["text/uri-list"]
+                                    onDropped:drop=>{
+                                        const target=card.entry.path
+                                        if (drop.hasUrls) {
+                                            const urls=drop.urls
+                                            drop.accept()
+                                            Qt.callLater(()=>workspace.handle(urls,target))
+                                        }
+                                    }
+                                }
                                 Rectangle {
                                     id:thumb;x:4;y:4;width:workspace.listView?56:parent.width-8;height:workspace.listView?32:parent.height-25
                                     color:card.info.missing?uiTheme.offline:card.directory?"transparent":uiTheme.bg;radius:5
                                     Image {anchors.fill:parent;source:card.directory?"":card.info.video?card.info.thumbnail||"":card.info.waveform||"";fillMode:Image.PreserveAspectFit}
                                     Item {
                                         visible:card.directory && !card.info.missing;anchors.centerIn:parent;width:parent.height*1.15;height:parent.height*0.8
-                                        Rectangle {width:parent.width*0.46;height:parent.height*0.45;radius:3;color:uiTheme.textDim}
-                                        Rectangle {y:parent.height*0.16;width:parent.width;height:parent.height*0.84;radius:4;color:uiTheme.chip}
-                                        Text {anchors.centerIn:parent;text:card.entry.count||"";font.pixelSize:10;color:uiTheme.panel}
+                                        Rectangle {width:parent.width*0.46;height:parent.height*0.45;radius:3;color:card.dropActive?uiTheme.accent:uiTheme.textDim}
+                                        Rectangle {y:parent.height*0.16;width:parent.width;height:parent.height*0.84;radius:4;color:card.dropActive?uiTheme.accent:uiTheme.chip}
+                                        Text {anchors.centerIn:parent;text:card.entry.count!==undefined?String(card.entry.count):"";font.pixelSize:10;color:uiTheme.panel}
                                     }
                                     Text {visible:!!card.info.missing;anchors.centerIn:parent;text:"Missing";color:"white";font.pixelSize:10}
                                     Rectangle {
@@ -879,7 +1075,7 @@ ApplicationWindow {
                                     id:mouse;anchors.fill:parent;hoverEnabled:true
                                     acceptedButtons:Qt.LeftButton|Qt.RightButton
                                     onClicked:e=>{
-                                        if(e.button===Qt.RightButton) {assetMenu.entry=Object.assign({},card.entry,{name:card.info.name,missing:card.info.missing});assetMenu.popup();return}
+                                        if(e.button===Qt.RightButton) {assetMenu.openFor(Object.assign({},card.entry,{name:card.info.name,missing:card.info.missing}));return}
                                         if(!card.directory && !card.info.missing) root.openAsset(card.key)
                                     }
                                     onDoubleClicked:e=>{
@@ -890,14 +1086,22 @@ ApplicationWindow {
                                     }
                                     onPressed:event=>{
                                         library.forceActiveFocus()
-                                        if(event.button!==Qt.LeftButton || card.directory || card.info.missing)return
-                                        ghost.mediaIndex=card.key
+                                        if(event.button!==Qt.LeftButton || card.info.missing || editor.restricted)return
+                                        if (card.virtualDir) {
+                                            ghost.mediaIndex=-1
+                                            ghost.folderPath=card.entry.path
+                                            ghost.folderLabel=card.info.name||""
+                                        } else if (!card.directory) {
+                                            ghost.folderPath=""
+                                            ghost.folderLabel=""
+                                            ghost.mediaIndex=card.key
+                                        } else return
                                         const point=mapToItem(root.contentItem,event.x,event.y)
                                         ghost.x=point.x-12;ghost.y=point.y-12
                                     }
-                                    drag.target:card.directory||card.info.missing||editor.restricted?null:ghost;drag.threshold:3;drag.smoothed:false
-                                    onReleased:if(ghost.Drag.active)ghost.Drag.drop()
-                                    onCanceled:ghost.Drag.cancel()
+                                    drag.target:(card.directory && !card.virtualDir)||card.info.missing||editor.restricted?null:ghost;drag.threshold:3;drag.smoothed:false
+                                    onReleased:{if(ghost.Drag.active)ghost.Drag.drop();ghost.folderPath="";ghost.folderLabel=""}
+                                    onCanceled:{ghost.Drag.cancel();ghost.folderPath="";ghost.folderLabel=""}
                                     onPositionChanged:{
                                         if (drag.active) {
                                             root.hoverIndex=-1
@@ -912,7 +1116,7 @@ ApplicationWindow {
                             }
                             LabelText {
                                 visible:bin.count===0;anchors.horizontalCenter:parent.horizontalCenter;y:18
-                                text:editor.assets.length?"No matches":"Imported media\nappears here"
+                                text:query.text.length?"No matches":root.folder.length?"Empty folder\nDrop media here or click Import":"Imported media\nappears here"
                                 color:uiTheme.textFaint;horizontalAlignment:Text.AlignHCenter
                             }
                         }
@@ -1041,8 +1245,9 @@ ApplicationWindow {
         }
     }
     Rectangle {
-        id:ghost;property int mediaIndex:-1;visible:Drag.active;z:300;width:124;height:26;color:"#99000000";radius:6
-        Drag.hotSpot.x:12;Drag.hotSpot.y:12;Drag.keys:["asset"]
-        LabelText {anchors.centerIn:parent;width:110;text:editor.assets[ghost.mediaIndex]?.name||"";color:"white"}
+        id:ghost;property int mediaIndex:-1;property string folderPath:"";property string folderLabel:""
+        visible:Drag.active;z:300;width:124;height:26;color:"#99000000";radius:6
+        Drag.hotSpot.x:12;Drag.hotSpot.y:12;Drag.keys:folderPath?["mediaItem","bin"]:["mediaItem","asset"]
+        LabelText {anchors.centerIn:parent;width:110;text:ghost.folderPath?ghost.folderLabel:(editor.assets[ghost.mediaIndex]?.name||"");color:"white"}
     }
 }

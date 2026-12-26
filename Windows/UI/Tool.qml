@@ -10,21 +10,31 @@ Button {
     property string iconName: ""
     property int iconSize: 16
     property color tint: primary ? uiTheme.onText : (checked || hovered) ? uiTheme.text : uiTheme.textDim
-    implicitWidth: iconName ? 28 : Math.max(26, label.implicitWidth + (primary ? 30 : 16))
+    implicitWidth: iconName && text ? Math.max(26, iconSize + 5 + label.implicitWidth + 16)
+                 : iconName ? 28
+                 : Math.max(26, label.implicitWidth + (primary ? 30 : 16))
     implicitHeight: 28
     padding:0
     focusPolicy: Qt.NoFocus
     opacity: enabled ? 1 : 0.36
     Accessible.name: hint || text
     contentItem: Item {
-        Text {
-            id: label; anchors.centerIn:parent
-            text:button.text; color:button.tint
-            font.pixelSize:12; font.weight:Font.DemiBold
-        }
-        Glyph {
-            anchors.centerIn:parent; width:button.iconSize; height:width
-            visible:!!button.iconName; symbol:button.iconName; ink:button.tint
+        Row {
+            anchors.centerIn: parent
+            spacing: button.iconName && button.text ? 5 : 0
+            Glyph {
+                anchors.verticalCenter: parent.verticalCenter
+                width: button.iconName ? button.iconSize : 0
+                height: width
+                visible: !!button.iconName; symbol: button.iconName; ink: button.tint
+            }
+            Text {
+                id: label
+                anchors.verticalCenter: parent.verticalCenter
+                visible: button.text.length > 0
+                text: button.text; color: button.tint
+                font.pixelSize: 12; font.weight: Font.DemiBold
+            }
         }
     }
     background: Rectangle {

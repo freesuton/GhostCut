@@ -30,6 +30,13 @@ Canvas {
         case "eye": c.beginPath();c.moveTo(1,10);c.bezierCurveTo(6,2,14,2,19,10);c.bezierCurveTo(14,18,6,18,1,10);c.stroke();circle(10,10,2.5);break
         case "lock":c.strokeRect(4,9,12,9);c.beginPath();c.arc(10,8,4,Math.PI,2*Math.PI);c.stroke();break
         case "import":line([10,1,10,13]);line([6,9,10,13,14,9]);line([3,12,3,17,17,17,17,12]);break
+        case "folderAdd":
+            line([2,5,2,16,18,16,18,7,10,7,8,5,2,5])
+            line([10,9.5,10,13.5]);line([8,11.5,12,11.5])
+            break
+        case "flag":
+            line([5,3,5,17]);line([5,3,16,3,13,7.5,16,12,5,12])
+            break
         case "fit":line([2,10,18,10]);line([6,6,2,10,6,14]);line([14,6,18,10,14,14]);break
         case "full":line([3,8,3,3,8,3]);line([3,3,8,8]);line([12,17,17,17,17,12]);line([12,12,17,17]);break
         case "loop":line([3,9,3,6,16,6]);line([13,3,16,6,13,9]);line([17,11,17,14,4,14]);line([7,11,4,14,7,17]);break
