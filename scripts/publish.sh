@@ -13,6 +13,7 @@ APP=GhostCut
 REPO=freesuton/GhostCut
 WORK="$HOME/Library/Caches/GhostCutRelease"
 SIGN_UPDATE="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+[[ -x "$SIGN_UPDATE" ]] || SIGN_UPDATE="$PROJECT_DIR/build/sparkle-tools/bin/sign_update"
 
 settings=$(xcodebuild -project "$PROJECT_DIR/$APP.xcodeproj" -scheme "$APP" -configuration Release -showBuildSettings 2>/dev/null)
 VERSION=$(print -r -- "$settings" | awk -F' = ' '/ MARKETING_VERSION = /{print $2; exit}')
