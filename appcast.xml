@@ -2,5 +2,21 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>GhostCut</title>
+    <item>
+      <title>Version 1.4.1</title>
+      <pubDate>Sat, 26 Dec 2026 10:20:00 +0000</pubDate>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.1</link>
+      <description><![CDATA[
+        <h3>What's New in GhostCut 1.4.1</h3>
+        <ul>
+          <li><strong>Media Virtual Folders</strong>: Create, nest, rename, search, and non-destructively delete folders in Media, with drag-and-drop organization and Mac↔Windows compatibility.</li>
+          <li><strong>Manual Timeline Markers</strong>: Added a Marker button on the timeline toolbar, double-click in the marker lane to add and edit markers, and right-click menus for markers.</li>
+        </ul>
+        <p>Click <strong>Learn More</strong> to download <code>GhostCut.dmg</code> from GitHub Releases.</p>
+      ]]></description>
+    </item>
   </channel>
 </rss>
