@@ -3,13 +3,13 @@
   <channel>
     <title>GhostCut Windows</title>
     <item>
-      <title>Version 1.4.1</title>
-      <pubDate>Sat, 26 Dec 2026 10:13:02 +0000</pubDate>
-      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.1</link>
-      <changes><![CDATA[Virtual folders in Media library with drag-and-drop organization.
-Manual timeline markers via toolbar button, double-click in marker lane, and context menus.]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.1/GhostCut-1.4.1-win-x64.zip" length="386555557" sparkle:os="windows" sparkle:sha256="941cfd56941bccd08a841270b48b6ea5ba68a7950848f05265a6b0c8b9f8cd3f" type="application/octet-stream"/>
+      <title>Version 1.4.2</title>
+      <pubDate>Tue, 29 Dec 2026 11:54:46 +0000</pubDate>
+      <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.2</link>
+      <changes><![CDATA[Track Select Backward ([) and Track Select Forward (]) tools on the timeline toolbar.
+Hold Shift for single-track selection, or click-and-drag directly to move whole timeline sections.]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.2/GhostCut-1.4.2-win-x64.zip" length="386557417" sparkle:os="windows" sparkle:sha256="196f144682c5fc4025cac05578daf7279f752f36f6f034c106244e1e2c0ed1cd" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

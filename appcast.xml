@@ -3,20 +3,16 @@
   <channel>
     <title>GhostCut</title>
     <item>
-      <title>Version 1.4.1</title>
-      <pubDate>Sat, 26 Dec 2026 10:20:00 +0000</pubDate>
-      <sparkle:version>36</sparkle:version>
-      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+      <title>Version 1.4.2</title>
+      <pubDate>Tue, 29 Dec 2026 11:54:46 +0000</pubDate>
+      <sparkle:version>37</sparkle:version>
+      <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.1</link>
-      <description><![CDATA[
-        <h3>What's New in GhostCut 1.4.1</h3>
-        <ul>
-          <li><strong>Media Virtual Folders</strong>: Create, nest, rename, search, and non-destructively delete folders in Media, with drag-and-drop organization and Mac↔Windows compatibility.</li>
-          <li><strong>Manual Timeline Markers</strong>: Added a Marker button on the timeline toolbar, double-click in the marker lane to add and edit markers, and right-click menus for markers.</li>
-        </ul>
-        <p>Click <strong>Learn More</strong> to download <code>GhostCut.dmg</code> from GitHub Releases.</p>
-      ]]></description>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.2</link>
+      <changes><![CDATA[Track Select Backward ([) and Track Select Forward (]) tools on the timeline toolbar with directional cursors
+Hold Shift for single-track selection, or click-and-drag directly to move whole timeline sections at once
+Skips locked tracks automatically while keeping linked audio/video and groups intact]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.2/GhostCut.dmg" sparkle:edSignature="fFJO0VBIw5E2+xkoVVK+EzpISYhtiOVcF8DnQ5TbHQel3YoQrxkTa5OKMERs/0pays/rCUvnO8tqm8y1KDXkAg==" length="169075923" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
