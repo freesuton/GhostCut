@@ -105,4 +105,53 @@ enum Cursors {
         }
         return NSCursor(image: image, hotSpot: NSPoint(x: 12, y: 12))
     }()
+
+    static let selectBackward: NSCursor = makeTrackArrowCursor(forward: false, single: false)
+    static let selectBackwardSingle: NSCursor = makeTrackArrowCursor(forward: false, single: true)
+    static let selectForward: NSCursor = makeTrackArrowCursor(forward: true, single: false)
+    static let selectForwardSingle: NSCursor = makeTrackArrowCursor(forward: true, single: true)
+
+    private static func makeTrackArrowCursor(forward: Bool, single: Bool) -> NSCursor {
+        let size = NSSize(width: 24, height: 24)
+        let image = NSImage(size: size, flipped: true) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let ys: [(CGFloat, CGFloat)] = single ? [(12, 0)] : [(8, forward ? 2 : -2), (16, forward ? -2 : 2)]
+            for (cy, dx) in ys {
+                let p = CGMutablePath()
+                if forward {
+                    let tipX = 19 + dx, shaftX = 6 + dx
+                    p.move(to: CGPoint(x: shaftX, y: cy - 1.5))
+                    p.addLine(to: CGPoint(x: tipX - 5.5, y: cy - 1.5))
+                    p.addLine(to: CGPoint(x: tipX - 5.5, y: cy - 4))
+                    p.addLine(to: CGPoint(x: tipX, y: cy))
+                    p.addLine(to: CGPoint(x: tipX - 5.5, y: cy + 4))
+                    p.addLine(to: CGPoint(x: tipX - 5.5, y: cy + 1.5))
+                    p.addLine(to: CGPoint(x: shaftX, y: cy + 1.5))
+                    p.closeSubpath()
+                } else {
+                    let tipX = 5 + dx, shaftX = 18 + dx
+                    p.move(to: CGPoint(x: shaftX, y: cy - 1.5))
+                    p.addLine(to: CGPoint(x: tipX + 5.5, y: cy - 1.5))
+                    p.addLine(to: CGPoint(x: tipX + 5.5, y: cy - 4))
+                    p.addLine(to: CGPoint(x: tipX, y: cy))
+                    p.addLine(to: CGPoint(x: tipX + 5.5, y: cy + 4))
+                    p.addLine(to: CGPoint(x: tipX + 5.5, y: cy + 1.5))
+                    p.addLine(to: CGPoint(x: shaftX, y: cy + 1.5))
+                    p.closeSubpath()
+                }
+                ctx.saveGState()
+                ctx.addPath(p)
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.92).cgColor)
+                ctx.setLineWidth(2.4)
+                ctx.setLineJoin(.round)
+                ctx.strokePath()
+                ctx.addPath(p)
+                ctx.setFillColor(NSColor.white.cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: forward ? 20 : 4, y: 12))
+    }
 }

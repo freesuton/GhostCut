@@ -108,7 +108,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case closeTab, previousTab, nextTab
     case undo, redo
     case playPause, stepBack, stepForward, previousEdit, nextEdit, goToStart, goToEnd, loop, fullScreenViewer
-    case selectTool, cutTool
+    case selectTool, cutTool, selectBackwardTool, selectForwardTool
     case groupClips, ungroupClips
     case split, addDissolve, detachAudio, duplicate, freezeFrame, reverse, copyProperties, pasteProperties, copyGrade, pasteGrade, delete, rippleDelete, rippleTrimStart, rippleTrimEnd, addText, revealInMedia
     case addMarker, setIn, setOut, clearInOut
@@ -140,6 +140,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .fullScreenViewer: "Full Screen Viewer"
         case .selectTool: "Select Tool"
         case .cutTool: "Cut Tool"
+        case .selectBackwardTool: "Select Backward Tool"
+        case .selectForwardTool: "Select Forward Tool"
         case .split: "Split at Playhead"
         case .groupClips: "Group Clips"
         case .ungroupClips: "Ungroup Clips"
@@ -182,7 +184,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .closeTab, .previousTab, .nextTab: .tabs
         case .undo, .redo: .edit
         case .playPause, .stepBack, .stepForward, .previousEdit, .nextEdit, .goToStart, .goToEnd, .loop, .fullScreenViewer: .playback
-        case .selectTool, .cutTool: .tools
+        case .selectTool, .cutTool, .selectBackwardTool, .selectForwardTool: .tools
         case .split, .groupClips, .ungroupClips, .addDissolve, .detachAudio, .duplicate, .freezeFrame, .reverse, .copyProperties, .pasteProperties, .copyGrade, .pasteGrade, .delete, .rippleDelete, .rippleTrimStart, .rippleTrimEnd, .addText, .revealInMedia: .clip
         case .addMarker, .setIn, .setOut, .clearInOut: .mark
         case .zoomIn, .zoomOut, .zoomToFit, .snapping, .sticky, .skimming, .audioScrubbing: .view
@@ -193,7 +195,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     var inMenu: Bool {
         switch self {
         case .playPause, .stepBack, .stepForward, .previousEdit, .nextEdit, .goToStart, .goToEnd, .loop, .fullScreenViewer,
-             .selectTool, .cutTool: false
+             .selectTool, .cutTool, .selectBackwardTool, .selectForwardTool: false
         default: true
         }
     }
@@ -223,6 +225,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .fullScreenViewer: [KeyCombo("f")]
         case .selectTool: [KeyCombo("v"), KeyCombo("a")]
         case .cutTool: [KeyCombo("c")]
+        case .selectBackwardTool: [KeyCombo("[")]
+        case .selectForwardTool: [KeyCombo("]")]
         case .split: [.cmd("k")]
         case .groupClips: [.cmd("g")]
         case .ungroupClips: [.cmd("g", shift: true)]

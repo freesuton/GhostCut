@@ -158,6 +158,7 @@ public:
     Q_INVOKABLE void cut(int id,int frame);
     Q_INVOKABLE void pickWithin(int id);
     Q_INVOKABLE void select(int id, bool toggle);
+    Q_INVOKABLE void selectDirection(int frame, bool forward, int onlyLane = 0);
     Q_INVOKABLE QVariantList drag(int id, int edge, int delta, int laneDelta, int snap, bool release,int gate=-1,bool sticky=false,int playhead=-1);
     Q_INVOKABLE void action(const QString& name, int frame);
     Q_INVOKABLE void exportTo(QUrl url,bool rangeOnly=false,QVariantMap options={});

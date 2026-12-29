@@ -155,6 +155,9 @@ ApplicationWindow {
     property bool skim:false
     property bool audioScrub:false
     property bool blade:false
+    property string trackSelect:""
+    onBladeChanged:if(blade) trackSelect=""
+    onTrackSelectChanged:if(trackSelect) blade=false
     readonly property bool directPlayingSource:player.direct
     readonly property bool playing:player.playbackState===MediaPlayer.PlayingState
     readonly property int shownIndex:playing?-1:hoverIndex>=0?hoverIndex:assetIndex
@@ -451,7 +454,7 @@ ApplicationWindow {
         function onSwitched() {
             const v=workspace.view()
             root.frame=v.frame||0;root.folder=v.folder||"";query.text=v.query||"";root.zoom=v.zoom||100
-            root.assetIndex=v.asset??-1;root.sourceTime=v.source||0;root.blade=!!v.blade;root.loop=!!v.loop
+            root.assetIndex=v.asset??-1;root.sourceTime=v.source||0;root.blade=!!v.blade;root.trackSelect="";root.loop=!!v.loop
             root.snap=v.snap??true;root.strip=v.strip??true;root.skim=!!v.skim;root.sticky=!!v.sticky;root.audioScrub=!!v.audio
             Qt.callLater(root.restoreTimeline)
             Qt.callLater(root.checkMatch)
@@ -881,9 +884,11 @@ ApplicationWindow {
     Key {action:"audioScrubbing";onActivated:root.audioScrub=!root.audioScrub}
     Key {action:"loop";onActivated:root.loop=!root.loop}
     Key {action:"cutTool";onActivated:root.blade=true}
-    Key {action:"selectTool";onActivated:root.blade=false}
+    Key {action:"selectTool";onActivated:{root.blade=false;root.trackSelect=""}}
+    Key {action:"selectBackwardTool";onActivated:root.trackSelect="backward"}
+    Key {action:"selectForwardTool";onActivated:root.trackSelect="forward"}
     Key {action:"fullScreenViewer";onActivated:root.toggleFull()}
-    Shortcut {enabled:root.keysEnabled;sequence:"Escape";onActivated:if(root.full) root.toggleFull()}
+    Shortcut {enabled:root.keysEnabled;sequence:"Escape";onActivated:{if(root.full) root.toggleFull(); else {root.blade=false;root.trackSelect=""}}}
     Key {action:"zoomToFit";onActivated:timeline.fit()}
     Key {action:"zoomIn";onActivated:timeline.zoomBy(1.5)}
     Key {action:"zoomOut";onActivated:timeline.zoomBy(1/1.5)}

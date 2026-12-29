@@ -20,6 +20,14 @@ Canvas {
         switch (symbol) {
         case "select": line([3,2,16,10,10,11,14,17,11,18,8,12,4,16,3,2]);break
         case "cut": circle(5,14,3);circle(15,14,3);line([7,12,16,3]);line([13,12,4,3]);break
+        case "selectBackward":
+            line([3,6.5,14,6.5]);line([6.5,3,3,6.5,6.5,10])
+            line([6.5,13.5,17.5,13.5]);line([10,10,6.5,13.5,10,17])
+            break
+        case "selectForward":
+            line([6.5,6.5,17.5,6.5]);line([14,3,17.5,6.5,14,10])
+            line([3,13.5,14,13.5]);line([10.5,10,14,13.5,10.5,17])
+            break
         case "play":line([5,2,18,10,5,18],true);break
         case "pause":c.fillRect(4,3,4,14);c.fillRect(12,3,4,14);break
         case "prev":case "next":case "back":case "step":

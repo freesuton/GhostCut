@@ -4,7 +4,7 @@ import AVFoundation
 import Combine
 import UniformTypeIdentifiers
 
-enum Tool { case move, cut }
+enum Tool { case move, cut, selectBackward, selectForward }
 
 enum DragPayload: Equatable {
     case asset(UUID)
@@ -2653,6 +2653,26 @@ final class EditorModel: ObservableObject {
         clearMediaPicks()
         // The timeline has the keys now (out of the Media search, say), so Delete reaches the clips.
         if let timeline = TimelineCanvas.current, let window = timeline.window { window.makeFirstResponder(timeline) }
+    }
+
+    /// Selects all unlocked clips starting at/after `pivot` (`forward == true`) or ending at/before
+    /// `pivot` (`forward == false`). When `onlyTrack` is non-nil (⇧ held), restricts selection to that track.
+    func selectDirection(forward: Bool, from pivot: Double, onlyTrack: UUID? = nil) {
+        let eps = 1e-6
+        let locked = Set(project.videoTracks.filter(\.locked).map(\.id) + project.audioTracks.filter(\.locked).map(\.id))
+        clearMediaPicks()
+        releaseCaptions()
+        if let trackID = onlyTrack, locked.contains(trackID) {
+            selection = []
+            return
+        }
+        let matched = Set(project.clips.compactMap { c -> UUID? in
+            guard !locked.contains(c.trackID) else { return nil }
+            if let trackID = onlyTrack, c.trackID != trackID { return nil }
+            let ok = forward ? (c.start >= pivot - eps) : (c.end <= pivot + eps)
+            return ok ? c.id : nil
+        })
+        selection = onlyTrack != nil ? matched : project.unlocked(project.editingGroup(matched))
     }
 
     // MARK: Captions

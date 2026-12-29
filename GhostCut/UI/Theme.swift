@@ -306,7 +306,8 @@ struct LineIcon: Shape {
 
     static let names: Set<String> = ["cursorarrow", "scissors", "square.and.arrow.down", "eye", "eye.slash",
                                      "lock", "repeat", "arrow.left.and.right", "arrow.up.left.and.arrow.down.right",
-                                     "arrow.down.right.and.arrow.up.left", "trash", "flag"]
+                                     "arrow.down.right.and.arrow.up.left", "trash", "flag",
+                                     "selectBackward", "selectForward"]
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -372,6 +373,16 @@ struct LineIcon: Shape {
         case "flag":
             line([(4, 2.5), (4, 14)])
             line([(4, 2.5), (13, 2.5), (10.5, 6), (13, 9.5), (4, 9.5)])
+        case "selectBackward":
+            line([(2.2, 5), (11, 5)])
+            line([(5.2, 2.3), (2.2, 5), (5.2, 7.7)])
+            line([(5, 11), (13.8, 11)])
+            line([(8, 8.3), (5, 11), (8, 13.7)])
+        case "selectForward":
+            line([(5, 5), (13.8, 5)])
+            line([(10.8, 2.3), (13.8, 5), (10.8, 7.7)])
+            line([(2.2, 11), (11, 11)])
+            line([(8, 8.3), (11, 11), (8, 13.7)])
         default:
             break
         }

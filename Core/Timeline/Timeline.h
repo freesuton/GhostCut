@@ -116,6 +116,7 @@ public:
     bool undo();
     bool redo();
     void select(int id, bool toggle = false,bool within = false);
+    void selectDirection(int pivotFrame, bool forward, int onlyLane = 0);
     bool addTitle(int asset,int frame,std::string style,bool solid=false);
     bool add(int asset, bool video, bool audio, int length, int start, int lane, int gate=-1);
     State placement(int asset,bool video,bool audio,int length,int start,int lane,int gate) const;

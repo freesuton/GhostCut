@@ -236,6 +236,8 @@ enum KeyCommands {
         case .fullScreenViewer: model.toggleViewerFullScreen()
         case .selectTool: model.tool = .move
         case .cutTool: model.tool = .cut
+        case .selectBackwardTool: model.tool = .selectBackward
+        case .selectForwardTool: model.tool = .selectForward
         case .split: model.splitAtPlayhead()
         case .groupClips: model.groupClips()
         case .ungroupClips: model.ungroupClips()

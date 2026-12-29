@@ -1,4 +1,4 @@
-# GhostCut Windows 1.4.1 编辑器与 MCP
+# GhostCut Windows 1.4.2 编辑器与 MCP
 
 完整构建提供 50 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取活动工程、片段 ID、选区和当前版本。切换工程或其他人改动时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
 
@@ -79,7 +79,7 @@
 | Editor.updateMarker | 标记创建、更改与删除 | set_marker delete_markers |
 | Editor.clearMarkers | 清除全部标记 | delete_markers.all |
 | Editor.cut | 在指定帧分割 | split_clip |
-| Editor.select Editor.pickWithin | 多选与组内选择 | select_clips.within_group |
+| Editor.select Editor.pickWithin Editor.selectDirection | 多选、组内选择与轨道向左/向右全选 | select_clips.within_group |
 | Editor.drag | 移动、修剪、吸附、插入与拖动预览 | timeline_gesture.preview |
 | Editor.action | 编辑、编组、关联、删除和历史 | selection_action.action=group selection_action.action=ungroup selection_action.action=link selection_action.action=unlink delete_clips history |
 | Workspace.bind | 编辑快捷键、恢复单项或全部默认值 | set_shortcut.action set_shortcut.shortcut |
@@ -104,7 +104,7 @@
 | Key.undo Key.redo | 编辑历史 | history.action=undo history.action=redo |
 | Key.split Key.detachAudio Key.delete Key.rippleDelete | 时间轴操作 | split_clip detach_audio delete_clips.ripple |
 | Key.addText Key.addMarker | 标题和标记 | add_title set_marker |
-| Key.snapping Key.skimming Key.sticky Key.audioScrubbing Key.loop Key.cutTool Key.selectTool Key.fullScreenViewer Key.zoomToFit Key.zoomIn Key.zoomOut | 工具栏、预览和时间轴显示 | set_editor_view.snap set_editor_view.skim set_editor_view.sticky set_editor_view.audio set_editor_view.loop set_editor_view.blade set_editor_view.fullscreen set_editor_view.fit_timeline set_editor_view.scale |
+| Key.snapping Key.skimming Key.sticky Key.audioScrubbing Key.loop Key.cutTool Key.selectTool Key.selectBackwardTool Key.selectForwardTool Key.fullScreenViewer Key.zoomToFit Key.zoomIn Key.zoomOut | 工具栏、预览和时间轴显示 | set_editor_view.snap set_editor_view.skim set_editor_view.sticky set_editor_view.audio set_editor_view.loop set_editor_view.blade set_editor_view.fullscreen set_editor_view.fit_timeline set_editor_view.scale |
 
 另外，`download_media`、`look_at_media`、`analyze_media`、`get_frame`、`get_transcript`、`note_media`、`search_media` 与 `auto_edit` 用于自动化素材工作流。
 

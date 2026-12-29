@@ -165,5 +165,29 @@ int main() {
     CHECK(timed.transition(timed.state().clips[0].id,true,"wipe",.5));
     CHECK(timed.duration()==195 && timed.state().clips[3].in==15);
     CHECK(timed.undo() && timed.state().clips[2].in==0);
+    // Track Select Forward / Backward (all tracks, Shift single track, and locked track exclusion).
+    Timeline trackSel;
+    CHECK(trackSel.add(1,true,true,30,0,1));    // V1 [0..30], A1 [0..30]
+    CHECK(trackSel.add(2,true,true,30,30,1));   // V1 [30..60], A1 [30..60]
+    CHECK(trackSel.add(3,true,true,30,60,1));   // V1 [60..90], A1 [60..90]
+    CHECK(trackSel.add(4,true,false,30,45,2));  // V2 [45..75]
+    // Forward from frame 30 selects V1/A1 [30..60], [60..90] and V2 [45..75] (5 clips).
+    trackSel.selectDirection(30,true,0);
+    CHECK(trackSel.state().selected.size()==5);
+    // Backward from frame 60 selects V1/A1 [0..30], [30..60] (4 clips; V2 [45..75] ends after 60).
+    trackSel.selectDirection(60,false,0);
+    CHECK(trackSel.state().selected.size()==4);
+    // Single-track forward on V1 from frame 30 selects only V1 clips [30..60] and [60..90] (2 clips).
+    trackSel.selectDirection(30,true,1);
+    CHECK(trackSel.state().selected.size()==2);
+    // Locking V2 excludes it from all-tracks forward selection.
+    auto lockedState=trackSel.state();
+    lockedState.tracks[2].locked=true;
+    CHECK(trackSel.commit(lockedState));
+    trackSel.selectDirection(30,true,0);
+    CHECK(trackSel.state().selected.size()==4);
+    // Single-track on locked lane selects nothing.
+    trackSel.selectDirection(0,true,2);
+    CHECK(trackSel.state().selected.empty());
     std::cout << "Timeline OK\n";
 }

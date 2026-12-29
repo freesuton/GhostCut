@@ -41,6 +41,8 @@ struct TimelineToolbar: View {
             HStack(spacing: 2) {
                 ToolKey(symbol: "cursorarrow", on: model.tool == .move, help: "Select (V or A)") { model.tool = .move }
                 ToolKey(symbol: "scissors", on: model.tool == .cut, help: "Cut (C)") { model.tool = .cut }
+                ToolKey(symbol: "selectBackward", on: model.tool == .selectBackward, help: "Select Backward ([) · Hold ⇧ for single track") { model.tool = .selectBackward }
+                ToolKey(symbol: "selectForward", on: model.tool == .selectForward, help: "Select Forward (]) · Hold ⇧ for single track") { model.tool = .selectForward }
             }
             .padding(3)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.bg))

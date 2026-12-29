@@ -225,6 +225,38 @@ void Timeline::select(int id, bool toggle,bool within) {
     }
 }
 
+void Timeline::selectDirection(int pivotFrame, bool forward, int onlyLane) {
+    current.selected.clear();
+    if (onlyLane != 0 && current.locked(onlyLane)) return;
+    std::set<int> matched;
+    for (const auto& c : current.clips) {
+        if (current.locked(c.track)) continue;
+        if (onlyLane != 0 && c.track != onlyLane) continue;
+        const bool ok = forward ? (c.start >= pivotFrame) : (c.end() <= pivotFrame);
+        if (ok) matched.insert(c.id);
+    }
+    if (onlyLane != 0) {
+        current.selected = std::move(matched);
+        return;
+    }
+    std::set<int> expanded = matched;
+    bool grew = true;
+    while (grew) {
+        grew = false;
+        for (const auto& c : current.clips) {
+            if (!expanded.contains(c.id)) continue;
+            for (const auto& b : current.clips) {
+                if (expanded.contains(b.id) || current.locked(b.track)) continue;
+                if ((c.link && c.link == b.link) || (c.group && c.group == b.group)) {
+                    expanded.insert(b.id);
+                    grew = true;
+                }
+            }
+        }
+    }
+    current.selected = std::move(expanded);
+}
+
 State Timeline::placement(int asset,bool video,bool audio,int length,int start,int lane,int gate) const {
     if ((!video && !audio) || length<=0 || lane<0) return current;
     auto next=current;

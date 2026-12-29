@@ -128,11 +128,14 @@ Rectangle {
         anchors.left:parent.left;anchors.right:parent.right;anchors.margins:12
         height:Mac.toolbarHeight;spacing:8
         Rectangle {
-            width:68;height:30;radius:9;color:uiTheme.bg
+            width:toolRow.implicitWidth+6;height:30;radius:9;color:uiTheme.bg
             Row {
+                id:toolRow
                 anchors.centerIn:parent;spacing:2
-                Tool {width:30;height:24;iconName:"select";checked:!timeline.appRoot.blade;flatStyle:!checked;hint:"Select "+appRoot.keys("selectTool").join(" / ");onClicked:timeline.appRoot.blade=false}
-                Tool {width:30;height:24;iconName:"cut";checked:timeline.appRoot.blade;flatStyle:!checked;enabled:!editor.restricted;hint:"Cut "+appRoot.hint("cutTool");onClicked:timeline.appRoot.blade=true}
+                Tool {objectName:"selectToolButton";width:30;height:24;iconName:"select";checked:!timeline.appRoot.blade && !timeline.appRoot.trackSelect;flatStyle:!checked;hint:"Select "+appRoot.keys("selectTool").join(" / ");onClicked:{timeline.appRoot.blade=false;timeline.appRoot.trackSelect=""}}
+                Tool {objectName:"cutToolButton";width:30;height:24;iconName:"cut";checked:timeline.appRoot.blade;flatStyle:!checked;enabled:!editor.restricted;hint:"Cut "+appRoot.hint("cutTool");onClicked:timeline.appRoot.blade=true}
+                Tool {objectName:"selectBackwardButton";width:30;height:24;iconName:"selectBackward";checked:timeline.appRoot.trackSelect==="backward";flatStyle:!checked;enabled:!editor.restricted;hint:"Select Backward "+appRoot.hint("selectBackwardTool")+" · Shift for single track";onClicked:timeline.appRoot.trackSelect="backward"}
+                Tool {objectName:"selectForwardButton";width:30;height:24;iconName:"selectForward";checked:timeline.appRoot.trackSelect==="forward";flatStyle:!checked;enabled:!editor.restricted;hint:"Select Forward "+appRoot.hint("selectForwardTool")+" · Shift for single track";onClicked:timeline.appRoot.trackSelect="forward"}
             }
         }
         Tool {text:"Split";enabled:!editor.restricted;flatStyle:true;hint:"Split at Playhead "+appRoot.hint("split");onClicked:timeline.appRoot.command(text)}
@@ -367,9 +370,17 @@ Rectangle {
             MouseArea {
                 width:body.contentWidth;height:body.contentHeight
                 acceptedButtons:Qt.LeftButton|Qt.RightButton
+                cursorShape:timeline.appRoot.trackSelect?Qt.PointingHandCursor:Qt.ArrowCursor
                 onPressed:e=>{
                     if (e.button===Qt.RightButton) {timeline.trackMenu(timeline.lane(e.y),Math.floor(e.x/timeline.scaleX));return}
-                    timeline.forceActiveFocus();timeline.appRoot.captionKey="";editor.select(-1,false);timeline.appRoot.seek(timeline.appRoot.frame)
+                    timeline.forceActiveFocus();timeline.appRoot.captionKey=""
+                    if (timeline.appRoot.trackSelect) {
+                        const forward=timeline.appRoot.trackSelect==="forward"
+                        const onlyLane=(e.modifiers & Qt.ShiftModifier)?timeline.lane(e.y):0
+                        editor.selectDirection(Math.max(0,Math.round(e.x/timeline.scaleX)),forward,onlyLane)
+                        return
+                    }
+                    editor.select(-1,false);timeline.appRoot.seek(timeline.appRoot.frame)
                 }
             }
             HoverHandler {
@@ -487,12 +498,22 @@ Rectangle {
                         property bool moving:false
                         property bool dragged:false
                         function side(x) {const margin=Math.min(7,width/4);return x<margin?-1:x>width-margin?1:0}
-                        cursorShape:timeline.appRoot.blade?Qt.CrossCursor:side(mouseX)===0?Qt.ArrowCursor:Qt.SizeHorCursor
+                        cursorShape:timeline.appRoot.blade?Qt.CrossCursor:timeline.appRoot.trackSelect?Qt.PointingHandCursor:side(mouseX)===0?Qt.ArrowCursor:Qt.SizeHorCursor
                         onPressed:e=>{
                             timeline.forceActiveFocus()
                             timeline.endSkim()
                             if (e.button===Qt.LeftButton && timeline.appRoot.blade) {
                                 editor.cut(clipTile.dataClip.id,Math.round((clipTile.x+e.x)/timeline.scaleX))
+                                return
+                            }
+                            if (e.button===Qt.LeftButton && timeline.appRoot.trackSelect) {
+                                const forward=timeline.appRoot.trackSelect==="forward"
+                                const pivot=forward?clipTile.dataClip.start:(clipTile.dataClip.start+clipTile.dataClip.length)
+                                const onlyLane=(e.modifiers & Qt.ShiftModifier)?clipTile.dataClip.track:0
+                                editor.selectDirection(pivot,forward,onlyLane)
+                                timeline.appRoot.seek(timeline.appRoot.frame)
+                                origin=mapToItem(body.contentItem,e.x,e.y)
+                                edge=0;dragged=false;moving=true
                                 return
                             }
                             const multi=!!(e.modifiers & (Qt.ControlModifier|Qt.ShiftModifier))

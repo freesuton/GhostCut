@@ -173,6 +173,7 @@ final class TimelineCanvas: NSView {
         model.objectWillChange.sink { [weak self] _ in self?.needsDisplay = true }.store(in: &bag)
         model.media.separation.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &bag)
         model.$editingMarker.receive(on: DispatchQueue.main).sink { [weak self] id in self?.showMarkerPanel(id) }.store(in: &bag)
+        model.$tool.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshCursor() }.store(in: &bag)
         model.view.objectWillChange.sink { [weak self] _ in
             self?.needsDisplay = true
             self?.updateSkimLine()
@@ -482,6 +483,18 @@ final class TimelineCanvas: NSView {
         (magicLocked ? NSCursor.arrow : cursor).set()
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        refreshCursor()
+    }
+
+    private func refreshCursor() {
+        guard !magicLocked, let w = window else { return }
+        let p = convert(w.mouseLocationOutsideOfEventStream, from: nil)
+        guard bounds.contains(p) else { return }
+        updateHover(at: p)
+    }
+
     private func clearHover() {
         if model.skimTime != nil { model.skim(to: nil); updateSkimLine() }
         if hover != nil || cutHover != nil {
@@ -502,6 +515,13 @@ final class TimelineCanvas: NSView {
 
         if p.y < TimelineLayout.ruler {
             newCursor = (p.y < TimelineLayout.markerRow && markerHit(at: p) != nil) ? .pointingHand : .arrow
+        } else if model.tool == .selectBackward || model.tool == .selectForward {
+            let single = NSEvent.modifierFlags.contains(.shift)
+            if model.tool == .selectForward {
+                newCursor = single ? Cursors.selectForwardSingle : Cursors.selectForward
+            } else {
+                newCursor = single ? Cursors.selectBackwardSingle : Cursors.selectBackward
+            }
         } else if model.tool == .cut {
             newCursor = Cursors.cut
             if let h = hit(at: p) {
@@ -605,6 +625,30 @@ final class TimelineCanvas: NSView {
                 cutHover = nil
                 needsDisplay = true
             }
+            return
+        }
+
+        if model.tool == .selectBackward || model.tool == .selectForward {
+            let forward = model.tool == .selectForward
+            let singleTrack = event.modifierFlags.contains(.shift)
+            let hitClip = hit(at: p)?.clip
+            let pivot: Double = {
+                if let c = hitClip { return forward ? c.start : c.end }
+                return max(0, time(atX: p.x))
+            }()
+            let targetTrack: UUID? = {
+                guard singleTrack else { return nil }
+                if let c = hitClip { return c.trackID }
+                if case .track(let track, _) = lane(atY: p.y) { return track.id }
+                return nil
+            }()
+            model.selectDirection(forward: forward, from: pivot, onlyTrack: targetTrack)
+            if let c = hitClip, model.selection.contains(c.id) {
+                drag = .pendingMove(grabbed: c, point: p, time: time(atX: p.x))
+            } else {
+                drag = .none
+            }
+            needsDisplay = true
             return
         }
 

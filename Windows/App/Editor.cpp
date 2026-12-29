@@ -303,6 +303,11 @@ void Editor::select(int id,bool toggle) {
     emit changed();
 }
 
+void Editor::selectDirection(int frame,bool forward,int onlyLane) {
+    timeline.selectDirection(frame,forward,onlyLane);
+    emit changed();
+}
+
 QVariantList Editor::drag(int id,int edge,int delta,int laneDelta,int snap,bool release,int gate,bool sticky,int playhead) {
     if (restricted()) return {};
     auto next=timeline.proposal(id,edge<0?gc::Edit::Left:edge>0?gc::Edit::Right:gc::Edit::Move,

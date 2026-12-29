@@ -332,6 +332,24 @@ int main(int argc,char**argv) {
     CHECK(editor.clips().size()==8);
     QTest::keyClick(window,Qt::Key_V);
     CHECK(!window->property("blade").toBool());
+    // Track Select Forward (]) and Backward ([) tools + Shift single-track selection.
+    {
+        QTest::keyClick(window,Qt::Key_BracketRight);
+        CHECK(window->property("trackSelect").toString()=="forward" && !window->property("blade").toBool());
+        auto* c0=find("clip0");
+        CHECK(c0);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,c0->mapToScene(QPointF(c0->width()/2,20)).toPoint());
+        CHECK(editor.selected()==editor.clips().size());
+        // Shift-click restricts selection to the clicked track only.
+        QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,c0->mapToScene(QPointF(c0->width()/2,20)).toPoint());
+        CHECK(editor.selected()>0 && editor.selected()<editor.clips().size());
+        QTest::keyClick(window,Qt::Key_BracketLeft);
+        CHECK(window->property("trackSelect").toString()=="backward");
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,c0->mapToScene(QPointF(c0->width()/2,20)).toPoint());
+        CHECK(editor.selected()>=2 && editor.selected()<editor.clips().size());
+        QTest::keyClick(window,Qt::Key_V);
+        CHECK(window->property("trackSelect").toString().isEmpty());
+    }
     QTest::keyClick(window,Qt::Key_Z,Qt::ShiftModifier);
     CHECK(find("timeline")->property("scaleX").toReal()>3);
     const int savedFrame=window->property("frame").toInt();
