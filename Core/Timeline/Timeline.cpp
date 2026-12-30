@@ -1,6 +1,7 @@
 #include "Timeline.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <deque>
 
@@ -139,6 +140,100 @@ bool carry(const State& old,State& next) {
     }
     return true;
 }
+
+std::map<int,int> linkedVideoTracks(const State& s,const std::set<int>& excluding) {
+    std::map<int,int> map;
+    for (const auto& c:s.clips) {
+        if (excluding.contains(c.id)) continue;
+        if (c.track>0 && c.link) map[c.link]=c.track;
+    }
+    return map;
+}
+
+int pickAudioTrackForVideo(const State& s,int videoTrack,int start,int length,
+                           const std::set<int>& excluding,const std::set<int>* displacedLinks,
+                           bool allowDisplacingSameTrack,
+                           const std::map<int,std::vector<std::pair<int,int>>>& extraBusy) {
+    const int end=start+length;
+    const auto videoByLink=linkedVideoTracks(s,excluding);
+    auto isEmpty=[&](int aTrack){
+        return std::none_of(s.clips.begin(),s.clips.end(),[&](const Clip& c){
+            return c.track==aTrack && !excluding.contains(c.id);
+        });
+    };
+    auto busyExtra=[&](int aTrack){
+        auto it=extraBusy.find(aTrack);
+        if (it==extraBusy.end()) return false;
+        return std::any_of(it->second.begin(),it->second.end(),[&](const auto& r){
+            return r.first<end && r.second>start;
+        });
+    };
+    auto hasBlockingOverlap=[&](int aTrack){
+        return std::any_of(s.clips.begin(),s.clips.end(),[&](const Clip& c){
+            if (c.track!=aTrack || excluding.contains(c.id)) return false;
+            if (c.start>=end || c.end()<=start) return false;
+            if (displacedLinks) return !(c.link && displacedLinks->contains(c.link));
+            if (allowDisplacingSameTrack && c.link) {
+                auto it=videoByLink.find(c.link);
+                if (it!=videoByLink.end() && it->second==videoTrack) return false;
+            }
+            return true;
+        });
+    };
+    auto usable=[&](int aTrack){
+        return !s.locked(aTrack) && !busyExtra(aTrack) && !hasBlockingOverlap(aTrack);
+    };
+    std::vector<int> audioTracks;
+    int maxAudioLane=0;
+    for (const auto& [lane,_]:s.tracks) {
+        if (lane<0) {
+            audioTracks.push_back(lane);
+            maxAudioLane=std::max(maxAudioLane,-lane);
+        }
+    }
+    std::sort(audioTracks.begin(),audioTracks.end(),std::greater<int>());
+
+    // 1. Follow the audio track of the nearest linked clip on the same video track.
+    std::map<int,int> audioByLink;
+    for (const auto& c:s.clips) {
+        if (!excluding.contains(c.id) && c.track<0 && c.link) audioByLink[c.link]=c.track;
+    }
+    int bestTrack=0, bestGap=std::numeric_limits<int>::max();
+    bool bestPrecedes=false;
+    for (const auto& c:s.clips) {
+        if (excluding.contains(c.id) || c.track!=videoTrack || !c.link) continue;
+        auto it=audioByLink.find(c.link);
+        if (it==audioByLink.end()) continue;
+        int aTrack=it->second;
+        if (!s.tracks.contains(aTrack) || !usable(aTrack)) continue;
+        int gap=std::max(0,std::max(c.start-end,start-c.end()));
+        bool precedes=c.end()<=start;
+        if (gap<bestGap || (gap==bestGap && precedes && !bestPrecedes)) {
+            bestGap=gap;
+            bestPrecedes=precedes;
+            bestTrack=aTrack;
+        }
+    }
+    if (bestTrack<0) return bestTrack;
+
+    // 2. Matching index track (-videoTrack) if it exists and is conflict-free.
+    int matching=-videoTrack;
+    if (s.tracks.contains(matching) && usable(matching)) return matching;
+
+    // 3. Any completely empty unlocked audio track.
+    for (int a:audioTracks) {
+        if (usable(a) && isEmpty(a)) return a;
+    }
+    // 4. Any existing unlocked audio track with no conflict across [start, end].
+    for (int a:audioTracks) {
+        if (usable(a)) return a;
+    }
+    // 5. All existing unlocked tracks conflict: spawn a fresh audio track.
+    for (int lane=maxAudioLane+1;;++lane) {
+        int candidate=-lane;
+        if (!busyExtra(candidate)) return candidate;
+    }
+}
 }
 
 bool State::enabled(int lane) const {
@@ -270,15 +365,28 @@ State Timeline::placement(int asset,bool video,bool audio,int length,int start,i
     };
     int id=serial;
     int pair=video && audio ? ++id:0;
-    for (int sign:{1,-1}) {
-        if (sign>0 ? !video:!audio) continue;
-        int track=lane?sign*lane:freeLane(sign);
-        if (next.locked(track)) {
-            if (video && sign<0) track=freeLane(-1);
-            else return current;
+    int vTrack=0, aTrack=0;
+    if (video) {
+        vTrack=lane?lane:freeLane(1);
+        if (next.locked(vTrack)) return current;
+        for (int n=1;n<=vTrack;++n) next.tracks.try_emplace(n);
+    }
+    if (audio) {
+        if (video) {
+            const bool allowDisplace=(lane>0 && gate>=0);
+            aTrack=pickAudioTrackForVideo(current,vTrack,start,length,{},nullptr,allowDisplace,{});
+        } else {
+            aTrack=lane?-lane:freeLane(-1);
+            if (next.locked(aTrack)) return current;
         }
-        for (int n=sign;std::abs(n)<=std::abs(track);n+=sign) next.tracks.try_emplace(n);
-        next.clips.push_back({++id,asset,track,start,length,0,length,pair});
+        for (int n=-1;n>=aTrack;--n) next.tracks.try_emplace(n);
+    }
+    if (video) {
+        next.clips.push_back({++id,asset,vTrack,start,length,0,length,pair});
+        next.selected.insert(id);
+    }
+    if (audio) {
+        next.clips.push_back({++id,asset,aTrack,start,length,0,length,pair});
         next.selected.insert(id);
     }
     if (!makeRoom(next,gate)) return current;
@@ -349,34 +457,96 @@ State Timeline::proposal(int id, Edit edit, int delta, int laneDelta, int tolera
         if (edit == Edit::Right) delta = std::clamp(delta, 1-c.length, c.available(current.rate,false)-c.length);
         if (edit == Edit::Move) delta = std::max(delta,-c.start);
     }
-    for (auto& c : next.clips) if (target(c)) {
-        if (edit == Edit::Move) {
+    if (edit == Edit::Move) {
+        const bool draggingVideo = anchor->track > 0;
+        std::set<int> movedLinks, displaced;
+        std::map<int,int> origPrimaryTrack, destPrimaryTrack;
+        for (auto& c : next.clips) if (target(c) && c.track*anchor->track>0) {
             c.start += delta;
-            if (c.track*anchor->track<0) {
-                if (!c.link || !std::any_of(current.clips.begin(),current.clips.end(),[&](auto& b){
-                    return b.link==c.link && b.track==-c.track && target(b);
-                })) continue;
-            }
             int lane=std::abs(c.track)+laneDelta;
             if (lane<1) return current;
             int dest=c.track>0?lane:-lane;
-            if (c.track*anchor->track<0 && (next.locked(dest) || std::any_of(current.clips.begin(),current.clips.end(),[&](auto& b){
-                return !target(b) && b.track==dest && b.start<c.end() && b.end()>c.start &&
-                    !(b.link && std::any_of(current.clips.begin(),current.clips.end(),[&](auto& other){
-                        return other.link==b.link && other.track==-dest && other.start<c.end() && other.end()>c.start;
-                    }));
-            }))) continue;
             if (next.locked(dest)) return current;
-            next.tracks.try_emplace(dest);
+            for (int n=(dest>0?1:-1);std::abs(n)<=std::abs(dest);n+=(dest>0?1:-1)) next.tracks.try_emplace(n);
+            if (c.link) {
+                origPrimaryTrack[c.link]=c.track;
+                movedLinks.insert(c.link);
+                destPrimaryTrack[c.link]=dest;
+            }
             c.track=dest;
-        } else if (edit == Edit::Left) {
-            if (!sticky) c.start += delta;
-            c.in=c.sourceAt(delta,current.rate);
-            c.length -= delta;
-            c.transform.fit(c.length/current.rate,delta/current.rate);
-        } else {
-            c.length += delta;
-            c.transform.fit(c.length/current.rate);
+            for (const auto& b:current.clips) {
+                if (!target(b) && b.track==dest && b.start<c.end() && b.end()>c.start && b.link)
+                    displaced.insert(b.link);
+            }
+        }
+        std::map<int,std::vector<std::pair<int,int>>> placedOther;
+        auto taken=[&](int track,int lo,int hi){
+            return std::any_of(current.clips.begin(),current.clips.end(),[&](const Clip& b){
+                return !target(b) && b.track==track && b.start<hi && b.end()>lo &&
+                    !(b.link && displaced.contains(b.link));
+            });
+        };
+        auto selfTaken=[&](int track,int lo,int hi){
+            auto it=placedOther.find(track);
+            if (it==placedOther.end()) return false;
+            return std::any_of(it->second.begin(),it->second.end(),[&](const auto& r){
+                return r.first<hi && r.second>lo;
+            });
+        };
+        int maxAudioLane=0;
+        for (const auto& [lane,_]:current.tracks) if (lane<0) maxAudioLane=std::max(maxAudioLane,-lane);
+        // Place opposite-kind clips that are not linked audio partners of dragged video first.
+        for (auto& c : next.clips) if (target(c) && c.track*anchor->track<0) {
+            if (draggingVideo && c.link && movedLinks.contains(c.link)) continue;
+            c.start += delta;
+            if (!draggingVideo && c.link && movedLinks.contains(c.link) &&
+                origPrimaryTrack[c.link]==-c.track && laneDelta!=0) {
+                int lane=std::abs(c.track)+laneDelta;
+                if (lane>=1) {
+                    int dest=lane;
+                    if (!next.locked(dest) && !taken(dest,c.start,c.end()) && !selfTaken(dest,c.start,c.end())) {
+                        for (int n=1;n<=dest;++n) next.tracks.try_emplace(n);
+                        c.track=dest;
+                    }
+                }
+            }
+            placedOther[c.track].push_back({c.start,c.end()});
+        }
+        // Linked audio partners when dragging video: follow matching lane deltas when clean,
+        // and sidestep off any foreign-track / unrelated collision instead of shoving other video tracks.
+        if (draggingVideo) {
+            for (auto& c : next.clips) if (target(c) && c.track<0 && c.link && movedLinks.contains(c.link)) {
+                c.start += delta;
+                const int vDest=destPrimaryTrack[c.link];
+                if (origPrimaryTrack[c.link]==-c.track && laneDelta!=0) {
+                    int lane=std::abs(c.track)+laneDelta;
+                    if (lane>=1) {
+                        int dest=-std::min(lane,maxAudioLane+1);
+                        if (!next.locked(dest) && !taken(dest,c.start,c.end()) && !selfTaken(dest,c.start,c.end())) {
+                            for (int n=-1;n>=dest;--n) next.tracks.try_emplace(n);
+                            c.track=dest;
+                        }
+                    }
+                }
+                if (next.locked(c.track) || taken(c.track,c.start,c.end()) || selfTaken(c.track,c.start,c.end())) {
+                    int dodged=pickAudioTrackForVideo(current,vDest,c.start,c.length,current.selected,&displaced,false,placedOther);
+                    for (int n=-1;n>=dodged;--n) next.tracks.try_emplace(n);
+                    c.track=dodged;
+                }
+                placedOther[c.track].push_back({c.start,c.end()});
+            }
+        }
+    } else {
+        for (auto& c : next.clips) if (target(c)) {
+            if (edit == Edit::Left) {
+                if (!sticky) c.start += delta;
+                c.in=c.sourceAt(delta,current.rate);
+                c.length -= delta;
+                c.transform.fit(c.length/current.rate,delta/current.rate);
+            } else {
+                c.length += delta;
+                c.transform.fit(c.length/current.rate);
+            }
         }
     }
     if (edit==Edit::Move && !makeRoom(next,gate)) return current;

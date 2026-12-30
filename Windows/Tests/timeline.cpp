@@ -189,5 +189,77 @@ int main() {
     // Single-track on locked lane selects nothing.
     trackSel.selectDirection(0,true,2);
     CHECK(trackSel.state().selected.empty());
+
+    // Audio track merging when conflict-free, same-video-track neighbor alignment, and auto-dodge on collision.
+    {
+        Timeline iso;
+        // A1 holds voiceover [0..70]; V1 [60..90] conflicts with A1 so uses A2, and V1 [90..120] follows on A2.
+        CHECK(iso.add(10,false,true,70,0,1));       // A1 [0..70]
+        CHECK(iso.add(11,true,true,30,60,1));       // V1 [60..90] -> A2 (A1 overlaps [60..70])
+        CHECK(iso.state().clips[1].track==1 && iso.state().clips[2].track==-2);
+        CHECK(iso.add(12,true,true,30,90,1));       // V1 [90..120] -> follows nearest V1 neighbor on A2 even though A1 is free
+        CHECK(iso.state().clips[3].track==1 && iso.state().clips[4].track==-2);
+        // Dropping onto V5 [30..55] conflicts with A1 [0..70] but has NO conflict on A2 -> merges cleanly onto A2.
+        CHECK(iso.add(13,true,true,25,30,5,8));
+        const int v5VideoId=iso.state().clips[5].id;
+        const int v5AudioId=iso.state().clips[6].id;
+        CHECK(iso.state().clips[5].track==5 && iso.state().clips[6].track==-2);
+        // Dropping another V1 clip right after [90..120] at [125..155] (while A1 is free there AND V5 is on A2)
+        // still follows its nearest V1 neighbor on A2 instead of jumping up to A1.
+        CHECK(iso.add(14,true,true,30,125,1,8));
+        CHECK(iso.state().clips[7].track==1 && iso.state().clips[8].track==-2);
+        // Dropping onto V4 [35..65] conflicts with BOTH A1 [0..70] and A2 [30..55]/[60..90] -> spawns A3 (-3) without pushing V1.
+        CHECK(iso.add(15,true,true,30,35,4,8));
+        CHECK(iso.state().clips[9].track==4 && iso.state().clips[10].track==-3);
+        CHECK(iso.state().clips[1].start==60 && iso.state().clips[2].start==60);
+        // Pushing the V5+A2 clip [30..55] right into [75..100] (A1 is free [75..100], A2 has V1 [60..90]/[90..120]):
+        // sidesteps off A2 onto free A1 without moving V1 clips!
+        auto findClip=[](const State& st,int id)->const Clip&{
+            for (const auto& c:st.clips) if (c.id==id) return c;
+            std::exit(1);
+        };
+        iso.select(v5VideoId);
+        CHECK(iso.commit(iso.proposal(v5VideoId,Edit::Move,45,0,0,8)));
+        CHECK(findClip(iso.state(),v5VideoId).start==75 && findClip(iso.state(),v5VideoId).track==5);
+        CHECK(findClip(iso.state(),v5AudioId).start==75 && findClip(iso.state(),v5AudioId).track==-1);
+        CHECK(iso.state().clips[1].start==60 && iso.state().clips[2].start==60);
+        CHECK(iso.state().clips[3].start==90 && iso.state().clips[4].start==90);
+    }
+    {
+        // Legacy saved project where A1 IS busy during the move range: V5+A2 dodges to A3 without pushing V1+A2.
+        Timeline legacy;
+        CHECK(legacy.add(10,false,true,80,0,1));    // A1 [0..80] busy across move range
+        CHECK(legacy.add(11,true,true,30,60,1));    // V1 [60..90] + A2 [60..90]
+        CHECK(legacy.add(12,true,true,30,90,1));    // V1 [90..120] + A2 [90..120]
+        auto s=legacy.state();
+        for (int n=1;n<=5;++n) s.tracks.try_emplace(n);
+        const int v5Id=9001, a5Id=9002, link5=9000;
+        s.clips.push_back({v5Id,13,5,30,30,0,30,link5});
+        s.clips.push_back({a5Id,13,-2,30,30,0,30,link5});
+        CHECK(legacy.commit(s));
+        auto findClip=[](const State& st,int id)->const Clip&{
+            for (const auto& c:st.clips) if (c.id==id) return c;
+            std::exit(1);
+        };
+        // Even a 2-frame nudge right (< gate 8) dodges audio to A3 instead of blocking or pushing V1.
+        legacy.select(v5Id);
+        auto nudge=legacy.proposal(v5Id,Edit::Move,2,0,0,8);
+        CHECK(nudge!=legacy.state());
+        CHECK(findClip(nudge,v5Id).start==32 && findClip(nudge,v5Id).track==5);
+        CHECK(findClip(nudge,a5Id).start==32 && findClip(nudge,a5Id).track==-3);
+        CHECK(nudge.clips[1].start==60 && nudge.clips[2].start==60);
+        // Larger push right (+15 frames) into V1+A2's time range sidesteps to A3 without moving V1 clips.
+        CHECK(legacy.commit(legacy.proposal(v5Id,Edit::Move,15,0,0,8)));
+        CHECK(findClip(legacy.state(),v5Id).start==45 && findClip(legacy.state(),v5Id).track==5);
+        CHECK(findClip(legacy.state(),a5Id).start==45 && findClip(legacy.state(),a5Id).track==-3);
+        CHECK(legacy.state().clips[1].start==60 && legacy.state().clips[2].start==60);
+        CHECK(legacy.state().clips[3].start==90 && legacy.state().clips[4].start==90);
+        // Meanwhile, pushing a V1+A2 clip into another V1+A2 clip STILL shifts the same-track clip cleanly.
+        const int v1First=legacy.state().clips[1].id;
+        legacy.select(v1First);
+        CHECK(legacy.commit(legacy.proposal(v1First,Edit::Move,15,0,0,8)));
+        CHECK(legacy.state().clips[1].start==75 && legacy.state().clips[2].track==-2);
+        CHECK(legacy.state().clips[3].start==105 && legacy.state().clips[4].start==105);
+    }
     std::cout << "Timeline OK\n";
 }

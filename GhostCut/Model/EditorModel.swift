@@ -2419,7 +2419,13 @@ final class EditorModel: ObservableObject {
         }
         let start = playhead
         let v = project.freeTrack(.video, start: start, duration: dur) ?? TrackToken.newVideo
-        let a = project.freeTrack(.audio, start: start, duration: dur) ?? TrackToken.newAudio
+        let isAudioOnly: Bool = {
+            if case .asset(let id) = payload, let a = project.asset(id) { return a.kind == .audio }
+            return false
+        }()
+        let a = isAudioOnly
+            ? (project.freeTrack(.audio, start: start, duration: dur) ?? TrackToken.newAudio)
+            : project.audioTrackForVideo(v, start: start, duration: dur, allowDisplacingSameTrack: false)
         insert(makeClips(payload, at: start, videoTrack: v, audioTrack: a))
     }
 

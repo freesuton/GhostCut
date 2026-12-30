@@ -751,6 +751,89 @@ extension Project {
         return nil
     }
 
+    /// Maps each clip linkID to the trackID of its linked video clip (ignoring `excluding`).
+    func linkedVideoTracks(excluding: Set<UUID> = []) -> [UUID: UUID] {
+        var map: [UUID: UUID] = [:]
+        for c in clips where !excluding.contains(c.id) && c.kind.trackKind == .video {
+            if let link = c.linkID { map[link] = c.trackID }
+        }
+        return map
+    }
+
+    /// Picks an unlocked audio track for a video clip placed on `videoTrack` over `[start, start + duration]`.
+    /// When there is no time conflict with unrelated audio, merges into an existing audio track:
+    /// (1) the audio track used by the nearest linked clip on `videoTrack`,
+    /// (2) the matching index track (`V_i <-> A_i`),
+    /// (3) an empty existing audio track,
+    /// (4) any existing unlocked audio track free of conflicts over `[start, start + duration]`,
+    /// or (5) a new audio track (`TrackToken.newAudio`) only when every existing unlocked track conflicts.
+    func audioTrackForVideo(_ videoTrack: UUID, start: Double, duration: Double,
+                            excluding: Set<UUID> = [],
+                            displacedLinks: Set<UUID>? = nil,
+                            allowDisplacingSameTrack: Bool = false,
+                            extraBusy: (UUID) -> Bool = { _ in false }) -> UUID {
+        let end = start + duration
+        let videoByLink = linkedVideoTracks(excluding: excluding)
+
+        func isEmpty(_ trackID: UUID) -> Bool {
+            !clips.contains { $0.trackID == trackID && !excluding.contains($0.id) }
+        }
+        func hasBlockingOverlap(_ trackID: UUID) -> Bool {
+            clips.contains { c in
+                guard c.trackID == trackID && !excluding.contains(c.id)
+                    && c.start < end - 1e-6 && c.end > start + 1e-6 else { return false }
+                if let displacedLinks {
+                    return !(c.linkID.map(displacedLinks.contains) ?? false)
+                }
+                if allowDisplacingSameTrack, videoTrack != TrackToken.newVideo,
+                   let link = c.linkID, videoByLink[link] == videoTrack {
+                    return false
+                }
+                return true
+            }
+        }
+        func usable(_ t: Track) -> Bool {
+            !t.locked && !extraBusy(t.id) && !hasBlockingOverlap(t.id)
+        }
+
+        // 1. Follow the audio track of the nearest linked clip on the same video track.
+        if videoTrack != TrackToken.newVideo {
+            var audioTrackByLink: [UUID: UUID] = [:]
+            for c in clips where !excluding.contains(c.id) && c.kind.trackKind == .audio {
+                if let link = c.linkID { audioTrackByLink[link] = c.trackID }
+            }
+            var bestTrack: UUID?
+            var bestGap = Double.infinity
+            var bestPrecedes = false
+            for c in clips where !excluding.contains(c.id) && c.trackID == videoTrack {
+                guard let link = c.linkID, let aTrackID = audioTrackByLink[link],
+                      let aTrack = audioTracks.first(where: { $0.id == aTrackID }), usable(aTrack) else { continue }
+                let gap = max(0, max(c.start - end, start - c.end))
+                let precedes = c.end <= start + 1e-6
+                if gap < bestGap - 1e-6 || (abs(gap - bestGap) <= 1e-6 && precedes && !bestPrecedes) {
+                    bestGap = gap
+                    bestPrecedes = precedes
+                    bestTrack = aTrackID
+                }
+            }
+            if let bestTrack { return bestTrack }
+        }
+        // 2. Matching index track (V_i <-> A_i) when conflict-free.
+        if videoTrack != TrackToken.newVideo, let i = trackIndex(videoTrack, kind: .video), audioTracks.indices.contains(i) {
+            if usable(audioTracks[i]) { return audioTracks[i].id }
+        }
+        // 3. Any completely empty unlocked audio track.
+        if let t = audioTracks.first(where: { usable($0) && isEmpty($0.id) }) {
+            return t.id
+        }
+        // 4. Any existing unlocked audio track with no conflict across [start, end].
+        if let t = audioTracks.first(where: { usable($0) }) {
+            return t.id
+        }
+        // 5. All existing unlocked tracks conflict: spawn a new audio track.
+        return TrackToken.newAudio
+    }
+
     /// The earliest place at or after `time` where a clip of this length fits on an open video track
     /// without covering anything, preferring lower tracks when two are equally early.
     func firstFreeVideoSpot(from time: Double, duration: Double) -> (track: UUID, start: Double)? {

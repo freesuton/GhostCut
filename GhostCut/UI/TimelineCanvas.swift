@@ -127,7 +127,7 @@ final class TimelineCanvas: NSView {
     private var marquee: CGRect?
     private var bubble: (text: String, point: CGPoint)?
     private var moveTrackDelta = 0
-    private var dropInfo: (video: UUID, audio: UUID, start: Double)?
+    private var dropInfo: (video: UUID, audio: UUID, start: Double, overAudio: Bool)?
     private var cursor = NSCursor.arrow
     private var lastDragPoint = CGPoint.zero
     private var autoscrollTimer: Timer?
@@ -934,40 +934,53 @@ final class TimelineCanvas: NSView {
 
         // Linked partners on the other kind of track move the same number of tracks, so a clip
         // taken from V1 to V2 has its sound go from A1 to A2 (and back), when they're on matching tracks to
-        // start with. Unrelated sound (such as music on A2) keeps the dragged sound on its original track.
+        // start with. Unrelated sound (such as music on A2) keeps the dragged sound on its original track,
+        // and if a dragged video clip's linked audio would collide with unrelated audio (e.g. audio belonging
+        // to another video track), it automatically sidesteps to a free or new audio track instead of shoving
+        // unrelated clips forward.
+        let replacing = duplicating ? Set<UUID>() : ids
         let movedLinks = Set(originals.filter { $0.kind.trackKind == kind }.compactMap(\.linkID))
         let otherKind: TrackKind = kind == .video ? .audio : .video
         let otherTracks = project.tracks(otherKind)
         // If a picture lands on another clip, that clip and its sound can move aside together.
         var displaced = Set<UUID>()
-        for c in originals where c.kind.trackKind == kind {
-            guard let i = project.trackIndex(c.trackID, kind: kind) else { continue }
-            let ni = i + moveTrackDelta
-            guard tracks.indices.contains(ni) else { continue }
-            let start = max(0, c.start + dt), end = start + c.duration
-            for o in project.clips where o.trackID == tracks[ni].id && !ids.contains(o.id) && o.start < end - 1e-6 && o.end > start + 1e-6 {
-                if let link = o.linkID { displaced.insert(link) }
-            }
-        }
-        func taken(_ track: UUID, from start: Double, to end: Double) -> Bool {
-            project.clips.contains { $0.trackID == track && !ids.contains($0.id) && $0.start < end - 1e-6 && $0.end > start + 1e-6
-                && !($0.linkID.map(displaced.contains) ?? false) }
-        }
-
-        // Where each dragged clip's track is (V1 = 0), by link: its partner follows only from the matching track (A1
-        // with V1), keeping them matched. On another track (a picture on V2 with its sound on A1), it stays put.
         var draggedTrack: [UUID: Int] = [:]
-        for c in originals where c.kind.trackKind == kind {
-            if let link = c.linkID, let i = project.trackIndex(c.trackID, kind: kind) { draggedTrack[link] = i }
-        }
+        var destPrimaryTrack: [UUID: UUID] = [:]
         var out: [UUID: Clip] = [:]
-        for var c in originals {
+        for var c in originals where c.kind.trackKind == kind {
             c.start = max(0, c.start + dt)
-            if c.kind.trackKind == kind, let i = project.trackIndex(c.trackID, kind: kind) {
+            if let i = project.trackIndex(c.trackID, kind: kind) {
+                if let link = c.linkID { draggedTrack[link] = i }
                 let ni = i + moveTrackDelta
                 c.trackID = ni >= tracks.count ? (kind == .video ? TrackToken.newVideo : TrackToken.newAudio) : tracks[max(0, ni)].id
-            } else if c.kind.trackKind == otherKind, let link = c.linkID, movedLinks.contains(link),
-                      let i = project.trackIndex(c.trackID, kind: otherKind), draggedTrack[link] == i {
+                if let link = c.linkID { destPrimaryTrack[link] = c.trackID }
+                if tracks.indices.contains(ni) {
+                    for o in project.clips where o.trackID == tracks[ni].id && !replacing.contains(o.id)
+                        && o.start < c.end - 1e-6 && o.end > c.start + 1e-6 {
+                        if let link = o.linkID { displaced.insert(link) }
+                    }
+                }
+            }
+            out[c.id] = c
+        }
+        func taken(_ track: UUID, from start: Double, to end: Double) -> Bool {
+            project.clips.contains { $0.trackID == track && !replacing.contains($0.id) && $0.start < end - 1e-6 && $0.end > start + 1e-6
+                && !($0.linkID.map(displaced.contains) ?? false) }
+        }
+        var placedOther: [UUID: [(start: Double, end: Double)]] = [:]
+        func selfTaken(_ track: UUID, from start: Double, to end: Double) -> Bool {
+            (placedOther[track] ?? []).contains { $0.start < end - 1e-6 && $0.end > start + 1e-6 }
+        }
+        // Place non-linked opposite-kind clips first so dodged linked audio tracks avoid overlapping them too.
+        var linkedAudioToPlace: [Clip] = []
+        for var c in originals where c.kind.trackKind == otherKind {
+            c.start = max(0, c.start + dt)
+            if kind == .video, let link = c.linkID, movedLinks.contains(link) {
+                linkedAudioToPlace.append(c)
+                continue
+            }
+            if let link = c.linkID, movedLinks.contains(link),
+               let i = project.trackIndex(c.trackID, kind: otherKind), draggedTrack[link] == i {
                 let ni = max(0, i + moveTrackDelta)
                 if ni >= otherTracks.count {
                     c.trackID = otherKind == .video ? TrackToken.newVideo : TrackToken.newAudio
@@ -975,10 +988,44 @@ final class TimelineCanvas: NSView {
                     c.trackID = otherTracks[ni].id
                 }
             }
+            placedOther[c.trackID, default: []].append((c.start, c.end))
+            out[c.id] = c
+        }
+        for var c in linkedAudioToPlace {
+            if let link = c.linkID {
+                let vDest = destPrimaryTrack[link] ?? TrackToken.newVideo
+                if let i = project.trackIndex(c.trackID, kind: .audio), draggedTrack[link] == i, moveTrackDelta != 0 {
+                    let ni = max(0, i + moveTrackDelta)
+                    if ni >= otherTracks.count {
+                        if !selfTaken(TrackToken.newAudio, from: c.start, to: c.end) {
+                            c.trackID = TrackToken.newAudio
+                        }
+                    } else if !otherTracks[ni].locked,
+                              !taken(otherTracks[ni].id, from: c.start, to: c.end),
+                              !selfTaken(otherTracks[ni].id, from: c.start, to: c.end) {
+                        c.trackID = otherTracks[ni].id
+                    }
+                }
+                if c.trackID != TrackToken.newAudio,
+                   project.isLocked(c.trackID) || taken(c.trackID, from: c.start, to: c.end) || selfTaken(c.trackID, from: c.start, to: c.end) {
+                    let dodged = project.audioTrackForVideo(
+                        vDest,
+                        start: c.start,
+                        duration: c.duration,
+                        excluding: replacing,
+                        displacedLinks: displaced,
+                        extraBusy: { selfTaken($0, from: c.start, to: c.end) }
+                    )
+                    if !selfTaken(dodged, from: c.start, to: c.end) {
+                        c.trackID = dodged
+                    }
+                }
+            }
+            placedOther[c.trackID, default: []].append((c.start, c.end))
             out[c.id] = c
         }
         overrides = out
-        insertionPreview = project.shiftsForInsertion(Array(out.values), replacing: duplicating ? [] : ids,
+        insertionPreview = project.shiftsForInsertion(Array(out.values), replacing: replacing,
                                                        activationDistance: insertionActivationDistance)
         let dragCursor: NSCursor = duplicating ? .dragCopy : .closedHand
         (insertionPreview == nil ? NSCursor.operationNotAllowed : dragCursor).set()
@@ -1484,6 +1531,18 @@ final class TimelineCanvas: NSView {
             start = project.snapFrame(start)
         }
 
+        if !overAudio {
+            let needsVideoAudio = hasFiles || payloads.contains { payload in
+                if case .asset(let id) = payload, let a = project.asset(id) { return a.kind == .video && a.hasAudio }
+                return false
+            }
+            if needsVideoAudio {
+                aTrack = project.audioTrackForVideo(vTrack, start: start, duration: duration, allowDisplacingSameTrack: true)
+            } else {
+                aTrack = project.freeTrack(.audio, start: start, duration: duration) ?? TrackToken.newAudio
+            }
+        }
+
         if !payloads.isEmpty {
             var t = start
             ghosts = []
@@ -1499,7 +1558,7 @@ final class TimelineCanvas: NSView {
                 return files.count > 1 ? "\(name) + \(files.count - 1) more" : name
             }
         }
-        dropInfo = (vTrack, aTrack, start)
+        dropInfo = (vTrack, aTrack, start, overAudio)
         insertionPreview = project.shiftsForInsertion(ghosts, replacing: [], activationDistance: insertionActivationDistance)
         needsDisplay = true
         return insertionPreview == nil ? [] : .copy
@@ -1528,11 +1587,18 @@ final class TimelineCanvas: NSView {
         if !urls.isEmpty {
             let model = self.model
             model.importFiles(urls) { assets in
+                let totalDuration = assets.reduce(0.0) { $0 + model.payloadDuration(.asset($1.id)) }
+                let hasVideoAudio = assets.contains { $0.kind == .video && $0.hasAudio }
+                let audioTrack = info.overAudio
+                    ? info.audio
+                    : hasVideoAudio
+                        ? model.project.audioTrackForVideo(info.video, start: info.start, duration: totalDuration, allowDisplacingSameTrack: true)
+                        : (model.project.freeTrack(.audio, start: info.start, duration: totalDuration) ?? TrackToken.newAudio)
                 var t = info.start
                 var clips: [Clip] = []
                 for a in assets {
                     let payload = DragPayload.asset(a.id)
-                    clips += model.makeClips(payload, at: t, videoTrack: info.video, audioTrack: info.audio)
+                    clips += model.makeClips(payload, at: t, videoTrack: info.video, audioTrack: audioTrack)
                     t += model.payloadDuration(payload)
                 }
                 guard model.insert(clips, activationDistance: activationDistance) else { return }
