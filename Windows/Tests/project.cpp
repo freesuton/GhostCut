@@ -3,7 +3,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QThread>
 #include <QElapsedTimer>
@@ -472,6 +474,84 @@ int main(int argc,char** argv) {
         const auto parsedGh=Updates::parseFeed(ghJson);
         CHECK(parsedGh.valid && parsedGh.version=="1.3.0" && parsedGh.url.endsWith("-x64-Setup.exe"));
         CHECK(!Updates::parseFeed("<rss><broken").valid);
+
+        // Incremental Patch ZIP parsing, SHA-256 verification, zip-slip rejection, and atomic apply.
+        {
+            const QString curVer=QStringLiteral(GHOSTCUT_VERSION);
+            const QString newVer=QString::number(curVer.section('.',0,0).toInt()+1)+".0.0";
+            const QString patchBase=base+"/patch-test";
+            const QString oldDir=patchBase+"/old";
+            const QString newDir=patchBase+"/new";
+            const QString stageDir=patchBase+"/stage";
+            const QString targetDir=patchBase+"/target";
+            const QString patchZip=patchBase+"/patch.zip";
+            QDir().mkpath(oldDir+"/sub"); QDir().mkpath(newDir+"/sub"); QDir().mkpath(targetDir+"/sub");
+            auto writeBin=[](const QString& p,const QByteArray& b){QFile f(p);CHECK(f.open(QIODevice::WriteOnly));f.write(b);};
+            writeBin(oldDir+"/GhostCut.exe","OLD-EXE");
+            writeBin(oldDir+"/model.onnx","BIG-MODEL");
+            writeBin(oldDir+"/sub/old.txt","remove-me");
+            writeBin(targetDir+"/GhostCut.exe","OLD-EXE");
+            writeBin(targetDir+"/model.onnx","BIG-MODEL");
+            writeBin(targetDir+"/sub/old.txt","remove-me");
+            writeBin(newDir+"/GhostCut.exe","NEW-EXE-V2");
+            writeBin(newDir+"/model.onnx","BIG-MODEL");
+            writeBin(newDir+"/sub/added.txt","hello-patch");
+
+            QProcess py;
+            py.start(QStringLiteral("python3"), {
+                QFileInfo(QStringLiteral(__FILE__)).absoluteDir().filePath(QStringLiteral("../Packaging/make_patch.py")),
+                QStringLiteral("--old-stage"), oldDir,
+                QStringLiteral("--new-stage"), newDir,
+                QStringLiteral("--from-version"), curVer,
+                QStringLiteral("--to-version"), newVer,
+                QStringLiteral("--output"), patchZip
+            });
+            CHECK(py.waitForFinished(30000) && py.exitCode()==0);
+            const QString patchSha=Updates::sha256File(patchZip);
+            CHECK(patchSha.size()==64);
+            CHECK(Updates::inspectZipSafe(patchZip));
+            // Wrong checksum must fail.
+            QString err;
+            CHECK(!Updates::verifyAndStagePatch(patchZip,QString(64,'0'),curVer,newVer,stageDir,&err));
+            // Wrong base version must fail.
+            CHECK(!Updates::verifyAndStagePatch(patchZip,patchSha,"0.0.1",newVer,stageDir,&err));
+            // Valid patch stages and applies cleanly, keeping unchanged model untouched.
+            CHECK(Updates::verifyAndStagePatch(patchZip,patchSha,curVer,newVer,stageDir,&err));
+            CHECK(Updates::applyStagedPatch(stageDir,targetDir,&err));
+            QFile updatedExe(targetDir+"/GhostCut.exe"); CHECK(updatedExe.open(QIODevice::ReadOnly));
+            CHECK(updatedExe.readAll()=="NEW-EXE-V2");
+            QFile keptModel(targetDir+"/model.onnx"); CHECK(keptModel.open(QIODevice::ReadOnly));
+            CHECK(keptModel.readAll()=="BIG-MODEL");
+            CHECK(!QFileInfo::exists(targetDir+"/sub/old.txt"));
+            QFile addedFile(targetDir+"/sub/added.txt"); CHECK(addedFile.open(QIODevice::ReadOnly));
+            CHECK(addedFile.readAll()=="hello-patch");
+
+            // Zip-slip archive must be rejected before extraction.
+            const QString evilZip=patchBase+"/evil.zip";
+            QProcess pyEvil;
+            pyEvil.start(QStringLiteral("python3"), {
+                QStringLiteral("-c"),
+                QStringLiteral("import sys, zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('manifest.json','{}'); z.writestr('../escape.txt','x'); z.close()"),
+                evilZip
+            });
+            CHECK(pyEvil.waitForFinished(10000) && pyEvil.exitCode()==0);
+            CHECK(!Updates::inspectZipSafe(evilZip,&err));
+
+            // Appcast <sparkle:patch> parsing and matching currentVersion.
+            const QByteArray deltaXml=QStringLiteral(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                "<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">"
+                "<channel><title>GhostCut Windows</title><item>"
+                "<title>Version %1</title>"
+                "<sparkle:shortVersionString>%1</sparkle:shortVersionString>"
+                "<enclosure url=\"https://example.com/GhostCut-%1-win-x64.zip\" length=\"380000000\" sparkle:os=\"windows\" sparkle:sha256=\"%2\"/>"
+                "<sparkle:deltas>"
+                "<sparkle:patch url=\"https://example.com/GhostCut-%1-from-%3-win-x64-patch.zip\" sparkle:deltaFrom=\"%3\" length=\"3500000\" sparkle:os=\"windows\" sparkle:sha256=\"%2\"/>"
+                "</sparkle:deltas></item></channel></rss>").arg(newVer,patchSha,curVer).toUtf8();
+            const auto parsedDelta=Updates::parseFeed(deltaXml);
+            CHECK(parsedDelta.valid && parsedDelta.version==newVer && parsedDelta.patches.size()==1);
+            CHECK(parsedDelta.patches[0].fromVersion==curVer && parsedDelta.patches[0].sha256==patchSha);
+        }
 
         QStandardPaths::setTestModeEnabled(true);
         const auto updateHome=base+"/updates-home";

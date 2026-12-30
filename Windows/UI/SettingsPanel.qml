@@ -333,15 +333,30 @@ Dialog {
                         Tool {
                             objectName:"checkUpdatesButton"
                             text:workspace.updates.checking?"Checking…":"Check for Updates…"
-                            enabled:!workspace.updates.checking
+                            enabled:!workspace.updates.checking && !workspace.updates.installing
                             onClicked:workspace.updates.check(true)
                         }
                         Tool {
                             objectName:"downloadUpdateButton"
                             visible:workspace.updates.hasUpdate;primary:true
-                            text:"Download "+workspace.updates.availableVersion+"…"
+                            enabled:!workspace.updates.installing
+                            text:workspace.updates.readyToRestart?"Restart & Install"
+                                :workspace.updates.hasPatch?(workspace.updates.patchSizeText?"Install "+workspace.updates.availableVersion+" ("+workspace.updates.patchSizeText+")":"Install "+workspace.updates.availableVersion)
+                                :"Download "+workspace.updates.availableVersion+"…"
+                            onClicked:{
+                                if (workspace.updates.hasPatch || workspace.updates.readyToRestart) workspace.updates.installUpdate()
+                                else workspace.updates.openDownload()
+                            }
+                        }
+                        Tool {
+                            visible:workspace.updates.hasPatch && !workspace.updates.installing
+                            flatStyle:true;text:"Full ZIP"
                             onClicked:workspace.updates.openDownload()
                         }
+                    }
+                    ProgressBar {
+                        visible:workspace.updates.installing
+                        Layout.fillWidth:true;from:0;to:1;value:workspace.updates.progress
                     }
                     Caption {
                         visible:!!workspace.updates.message;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12

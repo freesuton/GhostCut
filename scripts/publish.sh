@@ -46,11 +46,30 @@ changes_xml=""
 (( ${#changes} )) && changes_xml="
       <changes><![CDATA[${(pj:\n:)changes}]]></changes>"
 
+UPLOAD_ASSETS=("$DMG")
+DELTAS_XML=""
+if [[ -n "${PREVIOUS_APPS:-}" && -d "$WORK/export/$APP.app" ]]; then
+  DELTA_DIR="$WORK/publish/deltas"
+  rm -rf "$DELTA_DIR"
+  mkdir -p "$DELTA_DIR"
+  DELTA_ARGS=(--new-app "$WORK/export/$APP.app" --dmg "$DMG" --out-dir "$DELTA_DIR" --appcast "$WORK/publish/appcast.xml" --repo "$REPO" --tag "$TAG" --account ghostcut --notes "${RELEASE_NOTES:-}")
+  for prev in ${(s.:.)PREVIOUS_APPS}; do
+    [[ -d "$prev" ]] && DELTA_ARGS+=(--old-app "$prev")
+  done
+  python3 "$PROJECT_DIR/scripts/make-mac-delta.py" "${DELTA_ARGS[@]}"
+  for df in "$DELTA_DIR"/*.delta(N); do
+    UPLOAD_ASSETS+=("$df")
+  done
+fi
+
 echo "==> Creating GitHub Release $TAG"
-gh release create "$TAG" "$DMG" --repo "$REPO" --title "$APP $VERSION" --notes "$notes"
+gh release create "$TAG" "${UPLOAD_ASSETS[@]}" --repo "$REPO" --title "$APP $VERSION" --notes "$notes"
 
 echo "==> Publishing the update feed"
-cat > "$PROJECT_DIR/appcast.xml" <<XML
+if [[ -f "$WORK/publish/appcast.xml" ]]; then
+  cp "$WORK/publish/appcast.xml" "$PROJECT_DIR/appcast.xml"
+else
+  cat > "$PROJECT_DIR/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
@@ -67,6 +86,7 @@ cat > "$PROJECT_DIR/appcast.xml" <<XML
   </channel>
 </rss>
 XML
+fi
 git -C "$PROJECT_DIR" add appcast.xml
 git -C "$PROJECT_DIR" commit -q -m "Publish update feed for $APP $VERSION"
 git -C "$PROJECT_DIR" push -q

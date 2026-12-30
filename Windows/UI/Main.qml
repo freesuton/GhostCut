@@ -555,7 +555,9 @@ ApplicationWindow {
             }
             Label {
                 objectName:"updateDialogSummary"
-                text:"GhostCut "+workspace.updates.availableVersion+" is now available — you have "+workspace.updates.currentVersion+"."
+                text:workspace.updates.hasPatch && workspace.updates.patchSizeText
+                    ?"GhostCut "+workspace.updates.availableVersion+" is now available — you have "+workspace.updates.currentVersion+". Incremental patch: "+workspace.updates.patchSizeText+"."
+                    :"GhostCut "+workspace.updates.availableVersion+" is now available — you have "+workspace.updates.currentVersion+"."
                 font.pixelSize:12;color:uiTheme.textDim
                 Layout.fillWidth:true;wrapMode:Text.Wrap
             }
@@ -569,20 +571,54 @@ ApplicationWindow {
                     wrapMode:Text.Wrap;elide:Text.ElideRight;maximumLineCount:6
                 }
             }
+            ColumnLayout {
+                visible:workspace.updates.installing || workspace.updates.readyToRestart || workspace.updates.status==="error"
+                Layout.fillWidth:true;spacing:6
+                ProgressBar {
+                    visible:workspace.updates.installing
+                    Layout.fillWidth:true;from:0;to:1;value:workspace.updates.progress
+                }
+                Label {
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11
+                    color:workspace.updates.status==="error"?"#e5735c":uiTheme.textDim
+                    text:workspace.updates.message
+                }
+            }
             RowLayout {
                 Layout.fillWidth:true;spacing:8
                 Tool {
                     objectName:"skipUpdateButton";text:"Skip This Version";flatStyle:true
+                    visible:!workspace.updates.installing
                     onClicked:{workspace.updates.skipAvailable();updateDialog.close()}
+                }
+                Tool {
+                    objectName:"fullDownloadLink";text:"Full ZIP";flatStyle:true
+                    visible:workspace.updates.hasPatch && !workspace.updates.installing
+                    onClicked:{workspace.updates.openDownload();updateDialog.close()}
                 }
                 Item {Layout.fillWidth:true}
                 Tool {
-                    objectName:"laterUpdateButton";text:"Remind Me Later"
-                    onClicked:updateDialog.close()
+                    objectName:"laterUpdateButton"
+                    text:workspace.updates.installing?"Cancel":"Remind Me Later"
+                    onClicked:{
+                        if (workspace.updates.installing) workspace.updates.cancelInstall()
+                        else updateDialog.close()
+                    }
                 }
                 Tool {
-                    objectName:"installUpdateButton";text:"Download Update";primary:true
-                    onClicked:{workspace.updates.openDownload();updateDialog.close()}
+                    objectName:"installUpdateButton";primary:true
+                    enabled:!workspace.updates.installing
+                    text:workspace.updates.readyToRestart?"Restart & Install"
+                        :workspace.updates.hasPatch?(workspace.updates.patchSizeText?"Install Update ("+workspace.updates.patchSizeText+")":"Install Update")
+                        :"Download Update"
+                    onClicked:{
+                        if (workspace.updates.hasPatch || workspace.updates.readyToRestart) {
+                            workspace.updates.installUpdate()
+                        } else {
+                            workspace.updates.openDownload()
+                            updateDialog.close()
+                        }
+                    }
                 }
             }
         }

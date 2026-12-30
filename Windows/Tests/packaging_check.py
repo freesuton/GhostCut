@@ -132,6 +132,40 @@ with tempfile.TemporaryDirectory() as tmp:
     except ValueError:
         pass
 
+    # Verify incremental Patch ZIP generation, application, and <sparkle:patch> appcast generation.
+    pspec = importlib.util.spec_from_file_location("make_patch", windows / "Packaging/make_patch.py")
+    pmod = importlib.util.module_from_spec(pspec)
+    pspec.loader.exec_module(pmod)
+    old_stage = Path(tmp) / "old_stage"
+    new_stage = Path(tmp) / "new_stage"
+    (old_stage / "vision").mkdir(parents=True)
+    (new_stage / "vision").mkdir(parents=True)
+    (old_stage / "GhostCut.exe").write_bytes(b"MZold-binary")
+    (new_stage / "GhostCut.exe").write_bytes(b"MZnew-binary-updated")
+    (old_stage / "BandIt-v2.onnx").write_bytes(b"BIG-UNCHANGED-MODEL" * 100)
+    (new_stage / "BandIt-v2.onnx").write_bytes(b"BIG-UNCHANGED-MODEL" * 100)
+    (old_stage / "vision/old.txt").write_text("obsolete", encoding="utf-8")
+    (new_stage / "vision/new.txt").write_text("added", encoding="utf-8")
+    patch_zip = Path(tmp) / f"GhostCut-{version}-from-1.0.0-win-x64-patch.zip"
+    psize, psha, changed, removed = pmod.build_patch(old_stage, new_stage, "1.0.0", version, patch_zip, verify=True)
+    assert psize > 0 and len(psha) == 64
+    assert changed == ["GhostCut.exe", "vision/new.txt"] and removed == ["vision/old.txt"]
+    assert mod.main([
+        "--version", version,
+        "--installer", str(fake_exe),
+        "--url", f"https://github.com/freesuton/GhostCut/releases/download/v{version}/GhostCut-{version}-win-x64.zip",
+        "--link", f"https://github.com/freesuton/GhostCut/releases/tag/v{version}",
+        "--patch", f"1.0.0|https://github.com/freesuton/GhostCut/releases/download/v{version}/{patch_zip.name}|{patch_zip}",
+        "--notes", "Incremental update support",
+        "--output", str(out_xml),
+    ]) == 0
+    gen_delta = ET.fromstring(out_xml.read_text(encoding="utf-8"))
+    ns = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
+    patch_el = gen_delta.find("channel/item/sparkle:deltas/sparkle:patch", ns)
+    assert patch_el is not None
+    assert patch_el.attrib.get("{http://www.andymatuschak.org/xml-namespaces/sparkle}deltaFrom") == "1.0.0"
+    assert patch_el.attrib.get("{http://www.andymatuschak.org/xml-namespaces/sparkle}sha256") == psha
+
 # Check asset selection and integrity without downloading or executing an installer.
 import release_installer as installer
 
