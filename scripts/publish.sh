@@ -11,6 +11,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP=GhostCut
 REPO=freesuton/GhostCut
+DELTA_REPO="${DELTA_REPO:-freesuton/GhostCut-updates}"
 WORK="$HOME/Library/Caches/GhostCutRelease"
 SIGN_UPDATE="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
 [[ -x "$SIGN_UPDATE" ]] || SIGN_UPDATE="$PROJECT_DIR/build/sparkle-tools/bin/sign_update"
@@ -47,19 +48,28 @@ changes_xml=""
       <changes><![CDATA[${(pj:\n:)changes}]]></changes>"
 
 UPLOAD_ASSETS=("$DMG")
-DELTAS_XML=""
+DELTA_FILES=()
 if [[ -n "${PREVIOUS_APPS:-}" && -d "$WORK/export/$APP.app" ]]; then
   DELTA_DIR="$WORK/publish/deltas"
   rm -rf "$DELTA_DIR"
   mkdir -p "$DELTA_DIR"
-  DELTA_ARGS=(--new-app "$WORK/export/$APP.app" --dmg "$DMG" --out-dir "$DELTA_DIR" --appcast "$WORK/publish/appcast.xml" --repo "$REPO" --tag "$TAG" --account ghostcut --notes "${RELEASE_NOTES:-}")
+  DELTA_ARGS=(--new-app "$WORK/export/$APP.app" --dmg "$DMG" --out-dir "$DELTA_DIR" --appcast "$WORK/publish/appcast.xml" --repo "$REPO" --delta-repo "$DELTA_REPO" --tag "$TAG" --account ghostcut --notes "${RELEASE_NOTES:-}")
   for prev in ${(s.:.)PREVIOUS_APPS}; do
     [[ -d "$prev" ]] && DELTA_ARGS+=(--old-app "$prev")
   done
   python3 "$PROJECT_DIR/scripts/make-mac-delta.py" "${DELTA_ARGS[@]}"
   for df in "$DELTA_DIR"/*.delta(N); do
-    UPLOAD_ASSETS+=("$df")
+    DELTA_FILES+=("$df")
   done
+fi
+
+if (( ${#DELTA_FILES} )); then
+  if [[ "$DELTA_REPO" == "$REPO" ]]; then
+    UPLOAD_ASSETS+=("${DELTA_FILES[@]}")
+  else
+    echo "==> Uploading ${#DELTA_FILES} delta patch(es) to $DELTA_REPO ($TAG)"
+    gh release create "$TAG" "${DELTA_FILES[@]}" --repo "$DELTA_REPO" --title "$APP $VERSION Incremental Patches" --notes "Automated incremental update patches for $APP $VERSION."
+  fi
 fi
 
 echo "==> Creating GitHub Release $TAG"

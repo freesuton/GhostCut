@@ -85,6 +85,7 @@ def build_appcast_xml(
     dmg_sig_attrs: str,
     deltas: list[tuple[str, str, str]],
     notes: str = "",
+    delta_repo: str = "",
 ) -> str:
     if "]]>" in notes:
         raise ValueError("Release notes cannot contain ']]>'")
@@ -93,11 +94,12 @@ def build_appcast_xml(
     if lines:
         changes_xml = "\n      <changes><![CDATA[" + "\n".join(lines) + "]]></changes>"
 
+    effective_delta_repo = delta_repo or repo
     deltas_xml = ""
     if deltas:
         entries = []
         for from_build, filename, sig_attrs in deltas:
-            url = f"https://github.com/{repo}/releases/download/{tag}/{filename}"
+            url = f"https://github.com/{effective_delta_repo}/releases/download/{tag}/{filename}"
             entries.append(
                 f'        <enclosure url="{escape(url)}" sparkle:deltaFrom="{escape(from_build)}" '
                 f'{sig_attrs} type="application/octet-stream"/>'
@@ -137,6 +139,7 @@ def main(argv=None) -> int:
     parser.add_argument("--out-dir", type=Path, required=True, help="Directory to write generated .delta files")
     parser.add_argument("--appcast", type=Path, required=True, help="Output path for appcast.xml")
     parser.add_argument("--repo", default="freesuton/GhostCut")
+    parser.add_argument("--delta-repo", default="", help="Separate GitHub repo hosting .delta patch files (defaults to --repo)")
     parser.add_argument("--tag", default="", help="GitHub Release tag (defaults to v<shortVersion>)")
     parser.add_argument("--account", default="ghostcut", help="Sparkle Keychain account name")
     parser.add_argument("--notes", default="")
@@ -183,6 +186,7 @@ def main(argv=None) -> int:
         dmg_sig_attrs=dmg_sig_attrs,
         deltas=deltas,
         notes=notes,
+        delta_repo=args.delta_repo,
     )
     args.appcast.write_text(xml_text, encoding="utf-8")
     print(f"Wrote {args.appcast} with {len(deltas)} delta patch(es)")

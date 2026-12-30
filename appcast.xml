@@ -14,8 +14,8 @@ Smart audio track merging on insert: reuses conflict-free audio tracks and align
 Cross-track move auto-dodge: moving a video clip automatically sidesteps its linked audio off foreign-track collisions instead of pushing unrelated tracks]]></changes>
       <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut.dmg" sparkle:edSignature="WmZbQg2Mke9cNKE86XsdaQoL4ANcZgmUYWFP0tI9QmT/sFXk1Qx4DmKABKJHRc5QD4fZlA9q/KTqDMseqk7YBQ==" length="169072609" type="application/octet-stream"/>
       <sparkle:deltas>
-        <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut38-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="ykSSG7HTNwyjHY3c69Yzb/KglOaotR1dRQpKiHj/lmhQPtFrRL8wD1hV7ZMphXfYzDcbpRvUhU2KD3CgfK3dCg==" length="827834" type="application/octet-stream"/>
-        <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut38-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="rdSeXfCKkW5PP7F8Emuxpg06rTs2LVwXDpHk+SOwcDRQ1CNdfVwec4dGyN4z4qd57QgDRiRCx1LdwXWgnH+/CA==" length="933502" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.3/GhostCut38-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="ykSSG7HTNwyjHY3c69Yzb/KglOaotR1dRQpKiHj/lmhQPtFrRL8wD1hV7ZMphXfYzDcbpRvUhU2KD3CgfK3dCg==" length="827834" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.3/GhostCut38-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="rdSeXfCKkW5PP7F8Emuxpg06rTs2LVwXDpHk+SOwcDRQ1CNdfVwec4dGyN4z4qd57QgDRiRCx1LdwXWgnH+/CA==" length="933502" type="application/octet-stream"/>
       </sparkle:deltas>
     </item>
   </channel>
