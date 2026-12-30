@@ -3,16 +3,20 @@
   <channel>
     <title>GhostCut</title>
     <item>
-      <title>Version 1.4.2</title>
-      <pubDate>Tue, 29 Dec 2026 11:54:46 +0000</pubDate>
-      <sparkle:version>37</sparkle:version>
-      <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
+      <title>Version 1.4.3</title>
+      <pubDate>Wed, 30 Dec 2026 09:16:57 +0000</pubDate>
+      <sparkle:version>38</sparkle:version>
+      <sparkle:shortVersionString>1.4.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.2</link>
-      <changes><![CDATA[Track Select Backward ([) and Track Select Forward (]) tools on the timeline toolbar with directional cursors
-Hold Shift for single-track selection, or click-and-drag directly to move whole timeline sections at once
-Skips locked tracks automatically while keeping linked audio/video and groups intact]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.2/GhostCut.dmg" sparkle:edSignature="fFJO0VBIw5E2+xkoVVK+EzpISYhtiOVcF8DnQ5TbHQel3YoQrxkTa5OKMERs/0pays/rCUvnO8tqm8y1KDXkAg==" length="169075923" type="application/octet-stream"/>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.3</link>
+      <changes><![CDATA[Incremental delta updates: download only changed bytes instead of the full DMG
+Smart audio track merging on insert: reuses conflict-free audio tracks and aligns with neighboring clips on the same video track
+Cross-track move auto-dodge: moving a video clip automatically sidesteps its linked audio off foreign-track collisions instead of pushing unrelated tracks]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut.dmg" sparkle:edSignature="WmZbQg2Mke9cNKE86XsdaQoL4ANcZgmUYWFP0tI9QmT/sFXk1Qx4DmKABKJHRc5QD4fZlA9q/KTqDMseqk7YBQ==" length="169072609" type="application/octet-stream"/>
+      <sparkle:deltas>
+        <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut38-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="ykSSG7HTNwyjHY3c69Yzb/KglOaotR1dRQpKiHj/lmhQPtFrRL8wD1hV7ZMphXfYzDcbpRvUhU2KD3CgfK3dCg==" length="827834" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut38-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="rdSeXfCKkW5PP7F8Emuxpg06rTs2LVwXDpHk+SOwcDRQ1CNdfVwec4dGyN4z4qd57QgDRiRCx1LdwXWgnH+/CA==" length="933502" type="application/octet-stream"/>
+      </sparkle:deltas>
     </item>
   </channel>
 </rss>

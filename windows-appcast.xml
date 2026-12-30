@@ -3,13 +3,18 @@
   <channel>
     <title>GhostCut Windows</title>
     <item>
-      <title>Version 1.4.2</title>
-      <pubDate>Tue, 29 Dec 2026 11:54:46 +0000</pubDate>
-      <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.2</link>
-      <changes><![CDATA[Track Select Backward ([) and Track Select Forward (]) tools on the timeline toolbar.
-Hold Shift for single-track selection, or click-and-drag directly to move whole timeline sections.]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.2/GhostCut-1.4.2-win-x64.zip" length="386557417" sparkle:os="windows" sparkle:sha256="196f144682c5fc4025cac05578daf7279f752f36f6f034c106244e1e2c0ed1cd" type="application/octet-stream"/>
+      <title>Version 1.4.3</title>
+      <pubDate>Wed, 30 Dec 2026 09:18:41 +0000</pubDate>
+      <sparkle:shortVersionString>1.4.3</sparkle:shortVersionString>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.3</link>
+      <changes><![CDATA[Incremental in-app patch updates: future updates download only changed files instead of the full ZIP.
+Smart audio track merging on insert: reuses conflict-free audio tracks and aligns with neighboring clips on the same video track.
+Cross-track move auto-dodge: moving a video clip automatically sidesteps its linked audio off foreign-track collisions instead of pushing unrelated tracks.]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut-1.4.3-win-x64.zip" length="386449907" sparkle:os="windows" sparkle:sha256="3e7bd6d005526e97bfbb03039b8d80f056efd180f44d1a90949ddad207d830ea" type="application/octet-stream"/>
+      <sparkle:deltas>
+        <sparkle:patch url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut-1.4.3-from-1.4.2-win-x64-patch.zip" sparkle:deltaFrom="1.4.2" length="3704380" sparkle:os="windows" sparkle:sha256="81f258cc5218545a83036d953ab10078357f67acbba4506831421ebedc422e4d" type="application/zip"/>
+        <sparkle:patch url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut-1.4.3-from-1.4.1-win-x64-patch.zip" sparkle:deltaFrom="1.4.1" length="3704380" sparkle:os="windows" sparkle:sha256="9670bd427bfadb0870a4e984e855a7f2238382253d3a1e0890e0abe5b7612a4f" type="application/zip"/>
+      </sparkle:deltas>
     </item>
   </channel>
 </rss>
