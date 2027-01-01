@@ -1,4 +1,4 @@
-# GhostCut Windows 1.4.3 编辑器与 MCP
+# GhostCut Windows 1.4.4 编辑器与 MCP
 
 完整构建提供 56 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取目标工程、片段 ID、选区和当前版本。更换目标工程或其他人改动目标时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
 
