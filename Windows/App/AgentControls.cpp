@@ -74,7 +74,8 @@ QJsonArray AgentHub::controlDefinitions() {
 }
 
 QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
-    auto& e=*workspace->editor();
+    auto& e=*target(session);
+    const auto playhead=frameFor(&e);
     const auto& state=e.timeline.state();
     auto action=args["action"].toString();
     if (name=="magic_draft") {
@@ -228,11 +229,11 @@ QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
         }
         return project();
     }
-    if ((name=="selection_action" || name=="effect_section" || name=="timeline_gesture") && session.selection!=state.selected)
+    if ((name=="selection_action" || name=="effect_section" || name=="timeline_gesture") && session.doc().selection!=state.selected)
         throw QString("Selection changed. Refresh get_project or select_clips.");
     if (name=="selection_action") {
         if (action=="paste") {
-            if (workspace->pasteClips(at)<0) throw QString("No clips to paste at this time.");
+            if (e.paste(session.scoped?session.doc().clipboard:workspace->clipboard,at)<0) throw QString("No clips to paste at this time.");
         } else if (action=="ripple_head" || action=="ripple_tail") {
             if (e.ripple(at,action=="ripple_head")<0) throw QString("Cannot ripple trim at this time.");
         } else if (action=="even_out_levels") {
@@ -246,7 +247,12 @@ QJsonValue AgentHub::control(Session& session,QString name,const Obj& args) {
                 bool ok=(action=="group" || action=="ungroup")?e.timeline.group(action=="group"):e.timeline.link(action=="link");
                 if (!ok) throw QString("Selection cannot be grouped or linked this way.");
                 e.edit(false);
-            } else if (action=="cut" || action=="copy") workspace->copyClips(action=="cut");
+            } else if (action=="cut" || action=="copy") {
+                if (session.scoped) {
+                    session.doc().clipboard=e.copy();
+                    if (action=="cut" && !session.doc().clipboard.clips.empty()) e.action("Delete",0);
+                } else workspace->copyClips(action=="cut");
+            }
             else if (action=="load_lut") {
                 auto path=localPath(args["path"].toString());
                 if (!media::validCube(path)) throw QString("Invalid 3D LUT.");

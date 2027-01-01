@@ -128,6 +128,16 @@ enum MCPBridge {
                 FileHandle.standardOutput.write(Data((out + "\n").utf8))
             }
         }
+        // Release the project immediately on a normal stdio disconnect.
+        if let session {
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "DELETE"
+            req.timeoutInterval = 2
+            req.setValue(session, forHTTPHeaderField: "Mcp-Session-Id")
+            let done = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: req) { _, _, _ in done.signal() }.resume()
+            _ = done.wait(timeout: .now() + 2)
+        }
         exit(0)
     }
 }

@@ -21,6 +21,7 @@ public:
     static bool handles(QString name);
     static QJsonValue captions(Editor&);
     void start();
+    void cancel();
     void approve(bool allowed);
 private:
     AgentHub* hub;
@@ -29,7 +30,9 @@ private:
     QJsonValue id;
     QString name;
     QJsonObject args;
-    qint64 epoch,revision;
+    qint64 revision;
+    bool readingFrame=false;
+    void releaseFrame();
     QElapsedTimer elapsed;
     QTimer timer;
     enum Step { Begin, Preview, Worker, Import, Speech, Export, Approval, Download } step=Begin;

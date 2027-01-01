@@ -23,7 +23,7 @@ The Windows runtime check inspects the three executables and two ONNX Runtime li
 
 Use `-DGC_ACCEPTANCE=ON` for the same extra CMake checks in an existing build with a valid `SPEECH_FIXTURE`. This configuration requires the audio worker, the visual index assets and a speech sample. Run CTest with `--output-on-failure`. The UI tests simulate 100%, 125%, 150% and 200% scaling. The UHD test decodes a short 25 fps sequence after cutting at the onset of a flash and tone, then checks each frame of the proxy and exported video against the audio. Measure performance separately with real long recordings and a physical Windows display.
 
-New MCP tools include `set_speed_ramp` with source times, `note_media` with local notes of up to 800 characters, `search_media` for file names, notes and cached transcripts, and `save_project` for the named active project. Notes are separate from the timeline and its undo history. To create a project file use File → Save in the editor. The full build also searches sampled visual tags.
+New MCP tools include `set_speed_ramp` with source times, `note_media` with local notes of up to 800 characters, `search_media` for file names, notes and cached transcripts, and `save_project` for the named target project. Notes are separate from the timeline and its undo history. To create a project file use File → Save in the editor. The full build also searches sampled visual tags.
 
 ### Media workflow in Dev 0.7.1
 
@@ -37,7 +37,13 @@ Use a disposable project for automated edits. Each connection should call `get_p
 | `get_transcript`, `set_captions`, `set_title_style` | Read timed speech, caption linked audio, edit text by timeline time and change typography. Titles support outlines, shadows and tracking. |
 | `export`, `export_status` | Write a new MP4 or WAV beside a named project or in Movies. Set `wait` to true to wait up to four minutes. Poll status for longer exports. |
 
-One request runs at a time per bridge. Separate clients can work concurrently. If the active tab or project revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+One request runs at a time per bridge. Separate clients can work concurrently. Bound work follows the target document across tab changes. If the target revision changes during automatic editing or caption analysis, refresh before retrying. An import or export already running in the editor can continue independently. The tool names match the Mac build. Visual recognition, advanced effects, animation and some responses still differ.
+
+### Project Agents
+
+Use the people icon beside Magic to see the client and current tool for each project. Click a project name to view it. Stop blocks future agent writes to that project and cancels its cancellable agent jobs. Resume allows new requests. Completed edits remain in the project.
+
+Use separate MCP connections and call `open_project` with an absolute local path or `bind_project` with an ID from `list_projects`. Read `get_project` before editing. Use `get_project_status` to check progress and `unbind_project` to release a project. Only `activate_project` explicitly brings a target tab forward. For shared connections, use `bind: false` when opening and supply `project_id` on each call. See the [multi-project guide](../docs/MCP-Workspace.md) for examples and draft restrictions.
 
 ## Phase 9 · Preview & compositing performance (`0.9.0`)
 
@@ -103,7 +109,7 @@ MCP `analyze_media` exposes `visual.samples`. Call `search_media` with `shows` f
 
 ## Magic and MCP
 
-1. Build `GhostCut.exe` with `ghostcut-mcp.exe` beside it. Open **Magic** beside Export. Each of the five client profiles has a separate local endpoint. Only connect trusted clients. Outside drafts, connected clients can edit the active project. A client may send project information to its model provider.
+1. Build `GhostCut.exe` with `ghostcut-mcp.exe` beside it. Open **Magic** beside Export. Each of the five client profiles has a separate local endpoint. Only connect trusted clients. Outside drafts, connected clients can open and edit local projects, including background tabs. A client may send project information to its model provider.
 2. **Connect** enables a profile and adds a GhostCut entry to the selected client's settings. For Gemini, GhostCut creates `GhostCut.json` for manual import in a compatible client. Use **Show File** to locate it. For automatic configuration the original file is backed up once before the first change. A conflicting entry is left untouched. **Manual setup** enables the local endpoint and lets you save a separate file. Refresh or restart the client after changes.
 3. For **Claude** and **ChatGPT**, sign in using Claude Code or Codex on the PC. Choose the installed runner if necessary. Pick a model and effort or use the client defaults. **Make it** runs the request through a temporary draft bridge. The Windows panel lists five clients. Old preferences pointing to the removed Local tab fall back to Claude.
 4. **Gemini**, **Antigravity** and **DeepSeek Harness** have an **Open** button. Select an installed application or Start menu shortcut if detection fails. Opening without a request launches the client. Type a request and choose **Start draft** to route that profile's tools to a draft. Check the MCP connection indicator and use **Copy request** or **Reopen** to retry. Antigravity tries its registered prompt link unless you explicitly selected an executable. Otherwise paste the copied request in the client, review it and send. Opening a client does not prove it supports or has connected to the local MCP server.
@@ -111,7 +117,7 @@ MCP `analyze_media` exposes `visual.samples`. Call `search_media` with `shows` f
 6. Return to **Magic** and choose **Review draft** when the client finishes, unless the agent already requested review. Play or scrub the preview. **Discard** leaves the original timeline alone. **Apply** commits the entire draft in one undo step. Switching projects or changing the original timeline invalidates pending work. One draft can run at a time. Other profiles remain connected to the live project.
 7. **Manage connection → Disconnect** revokes the profile's endpoint and removes an automatically installed entry only when it still matches. Manually imported files and changed entries may need removal in the client.
 
-The complete build advertises 65 tools via `tools/list`. The Mac-compatible tools include animated transforms, visual effects, audio EQ, force reanalysis and recent export history. Slim builds expose the visual and EQ branches of `set_effects`. See the [editor command mapping](MCP_COVERAGE.md) for the additional 15 tools and parameter names. Inspect the advertised schemas before calling. Times use seconds, tracks use V1/A1 names and IDs come from the current project. Audio separation accepts `voice_isolation.mode` values `voice`, `background` and `original`. Video stabilization accepts Translation, Similarity and Perspective. The transcript tool uses cached words when available and can run local speech recognition.
+The complete build advertises 71 tools via `tools/list`. The Mac-compatible tools include animated transforms, visual effects, audio EQ, force reanalysis and recent export history. Slim builds expose the visual and EQ branches of `set_effects`. See the [editor command mapping](MCP_COVERAGE.md) for the additional 15 tools and parameter names. Inspect the advertised schemas before calling. Times use seconds, tracks use V1/A1 names and IDs come from the current project. Audio separation accepts `voice_isolation.mode` values `voice`, `background` and `original`. Video stabilization accepts Translation, Similarity and Perspective. The transcript tool uses cached words when available and can run local speech recognition.
 
 See [the remaining parity work](MAC_PARITY.md). These tests use real local bridge processes with temporary profiles. Third-party client compatibility and Windows runtime behavior still require verification.
 

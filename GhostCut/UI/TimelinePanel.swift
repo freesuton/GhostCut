@@ -14,6 +14,7 @@ struct TimelinePanel: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         TimelineCanvasView(model: model)
+                            .overlay { ProjectAgentCursor(model: model, agents: model.agents, view: model.view) }
                             .clipped()
                         RowScaleBar(model: model, view: model.view)
                             .frame(width: RangeBarStyle.thickness)
@@ -54,7 +55,7 @@ struct TimelineToolbar: View {
                 RangeReadout(model: model).padding(.leading, 4)
             }
             Spacer()
-            TimelineAgentActivity()
+            TimelineAgentActivity(model: model, agents: model.agents)
             ToggleChip(title: "Strip", on: model.thumbnails, help: "Filmstrip: pictures in clips. Off shows clips as flat color by type") { model.thumbnails.toggle() }
             ToggleChip(title: "Snap", on: model.snapping, help: "Snapping (S)") { model.snapping.toggle() }
             ToggleChip(title: "Sticky", on: model.sticky, help: "Sticky Edges (R): clips touching a clip that changes length move with it") { model.sticky.toggle() }
@@ -70,10 +71,12 @@ struct TimelineToolbar: View {
 }
 
 private struct TimelineAgentActivity: View {
-    @ObservedObject private var server = MCPServer.shared
+    let model: EditorModel
+    @ObservedObject var agents: ProjectAgents
+    @ObservedObject private var router = MCPWorkspace.shared
 
     var body: some View {
-        let names = Set(server.clients.values.filter { $0.activeCalls > 0 }.map(\.name)).sorted()
+        let names = Set(router.inProgress(model).map(\.agent)).sorted()
         if !names.isEmpty {
             let label = names.joined(separator: ", ")
             Label(label, systemImage: "sparkles")

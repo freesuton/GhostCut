@@ -141,7 +141,7 @@ QJsonArray AgentHub::definitions() {
             {"inputSchema",object(fields,required)},{"annotations",Obj{{"readOnlyHint",read},
                 {"destructiveHint",!read},{"openWorldHint",name=="download_media"}}}});
     };
-    add("get_project","Read the active timeline and refresh editing access. Times are seconds. Tracks use V1, A1 etc.",{},{},true);
+    add("get_project","Read the targeted timeline and refresh editing access. Times are seconds. Tracks use V1, A1 etc.",{},{},true);
     add("list_media","List imported files with asset IDs.",{},{},true);
     add("import_media","Import absolute paths to local media files and folders. Refresh get_project afterwards.",{{"paths",ids}},{"paths"});
     add("download_media","Fetch a licensed HTTPS audio file after local approval. Record source and licence beside it.",
@@ -230,7 +230,8 @@ QJsonValue AgentHub::execute(Session& session,QString name,const Obj& args) {
         return names;
     }();
     if (controls.contains(name)) return control(session,name,args);
-    auto& e=*workspace->editor();
+    auto& e=*target(session);
+    const auto playhead=frameFor(&e);
     auto& timeline=e.timeline;
     const auto& state=timeline.state();
     auto rate=state.rate;
@@ -305,7 +306,7 @@ QJsonValue AgentHub::execute(Session& session,QString name,const Obj& args) {
     };
     if (name=="list_looks") return Arr::fromStringList(looks);
     if (name=="get_project") {
-        session.selection=state.selected;
+        session.doc().selection=state.selected;
         Arr clips,tracks,markers;
         for (const auto& c:state.clips) clips.append(clip(c));
         for (const auto& [at,m]:state.markers) markers.append(marker(at,m));
@@ -321,18 +322,18 @@ QJsonValue AgentHub::execute(Session& session,QString name,const Obj& args) {
             tracks.append(info);
         }
         Obj sequence{{"width",state.width},{"height",state.height},{"fps",rate},{"duration",e.duration()/rate},{"hdr",state.hdr}};
-        auto title=workspace->tabs().value(workspace->active()).toMap()["name"].toString();
+        auto title=workspace->tabs().value(workspace->indexOf(&e)).toMap()["name"].toString();
         if (privateDraft) title=draftTitle;
         Obj out{{"name",title},{"sequence",sequence},{"playhead",playhead/rate},{"clips",clips},{"tracks",tracks},{"markers",markers},
-            {"in_out",QJsonValue::Null},{"revision",revision},{"analysis",Obj::fromVariantMap(e.analysis())},{"preview",Obj::fromVariantMap(e.previewInfo())}};
+            {"in_out",QJsonValue::Null},{"revision",e.documentRevision},{"project_id",e.documentId},{"analysis",Obj::fromVariantMap(e.analysis())},{"preview",Obj::fromVariantMap(e.previewInfo())}};
         if (state.inPoint>=0 || state.outPoint>=0)
             out["in_out"]=Obj{{"in",qMax(0,state.inPoint)/rate},{"out",(state.outPoint<0?e.duration():state.outPoint)/rate}};
-        if (privateDraft) out["magic_draft"]=true;
+        if (privateDraft) {out["magic_draft"]=true;out.remove("project_id");}
         out["captions"]=AgentTask::captions(e);
         return out;
     }
     if (name=="save_project") {
-        if (!workspace->saveExisting()) throw QString("Save in GhostCut first and resolve any disk conflict.");
+        if (!workspace->saveDocument(&e)) throw QString("Save in GhostCut first and resolve any disk conflict.");
         return Obj{{"saved",true}};
     }
     if (name=="note_media") {
@@ -476,11 +477,11 @@ QJsonValue AgentHub::execute(Session& session,QString name,const Obj& args) {
     }
     if (name=="history") {
         bool undo=args["action"]=="undo";
-        if (!(undo?session.undos && e.canUndo():session.redos && e.canRedo()))
+        if (!(undo?session.doc().undos && e.canUndo():session.doc().redos && e.canRedo()))
             throw QString("No matching edit from this connection.");
         e.action(undo?"Undo":"Redo",0);
-        session.undos+=undo?-1:1;
-        session.redos+=undo?1:-1;
+        session.doc().undos+=undo?-1:1;
+        session.doc().redos+=undo?1:-1;
         return Obj{{"action",args["action"]},{"duration",e.duration()/e.fps()}};
     }
     if (name=="cancel_stabilization") {

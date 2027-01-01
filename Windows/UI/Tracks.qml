@@ -141,7 +141,12 @@ Rectangle {
         Tool {text:"Split";enabled:!editor.restricted;flatStyle:true;hint:"Split at Playhead "+appRoot.hint("split");onClicked:timeline.appRoot.command(text)}
         Tool {text:"Delete";flatStyle:true;enabled:editor.selected>0 && !editor.restricted;onClicked:timeline.appRoot.command(text)}
         Tool {objectName:"addMarkerButton";iconName:"flag";iconSize:12;text:"Marker";enabled:!editor.restricted;flatStyle:true;hint:"Add Marker "+appRoot.hint("addMarker");onClicked:timeline.addMarker(true)}
-        Item {Layout.fillWidth:true}
+        Text {
+            Layout.fillWidth:true;Layout.minimumWidth:0;horizontalAlignment:Text.AlignRight
+            readonly property var jobs:workspace.agents.projects[workspace.active]?.tasks||[]
+            text:Array.from(new Set(jobs.filter(j=>["running","waiting"].includes(j.state)).map(j=>j.agent))).join(", ")
+            font.pixelSize:11;color:uiTheme.textDim;elide:Text.ElideRight
+        }
         Repeater {
             model:Mac.modes
             Tool {

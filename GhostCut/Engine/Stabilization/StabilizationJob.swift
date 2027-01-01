@@ -15,7 +15,7 @@ final class StabilizationJob: ObservableObject {
     let smart = SmartStabilizer()
     private var smartSink: AnyCancellable?
     private var task: Task<Void, Never>?
-    private var generation = UUID()
+    private(set) var generation = UUID()
     private var pendingTrims = [Clip]()
 
     init() {

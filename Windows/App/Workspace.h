@@ -60,6 +60,11 @@ public:
     Q_INVOKABLE void openRecent(int index);
     Q_INVOKABLE void clearRecent();
     Q_INVOKABLE void handle(const QList<QUrl>& urls,QString targetFolder={});
+    Editor* openBackground(QString path);
+    Editor* document(const QString& id) const;
+    int indexOf(Editor* model) const;
+    bool saveDocument(Editor* model);
+    Q_INVOKABLE void answerAgentClose(bool allow);
     bool saveExisting() {
         return closing.isEmpty() && !quitting && !pages.at(active()).path.isEmpty() && save();
     }
@@ -78,10 +83,12 @@ signals:
     void preferencesChanged();
     void problem(QString reason);
     void askSave();
+    void askAgentClose(QString title);
     void missingMedia();
     void needPath();
     void readyToQuit();
 private:
+    friend class AgentHub;
     struct Tab {
         Editor* model;
         QString id, path;
@@ -103,6 +110,7 @@ private:
     bool fromSkimmer=true;
     QVariantMap overrides;
     QList<Editor*> closing,discardOnQuit;
+    QPointer<Editor> awaitingAgentClose,confirmedAgentClose;
     std::unique_ptr<QLockFile> lock;
     Tab makeTab(QString id={});
     QString recovery(const Tab& t) const;

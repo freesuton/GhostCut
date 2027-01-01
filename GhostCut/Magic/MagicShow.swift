@@ -113,6 +113,12 @@ final class MagicShow: NSObject {
 
     /// Stop (the Magic button) or esc: whatever Magic is doing stops. While it's still working out the
     /// edit nothing has changed; mid-edit, everything the swarm has done so far is put back.
+    static func stopPerformer(in model: EditorModel) {
+        guard let show = current, show.model === model, let performer = show.performer else { return }
+        show.abort()
+        performer.done(nil)
+    }
+
     static func stopAll() {
         runID += 1
         if let show = current, !show.agentMode { show.abort() }
@@ -137,6 +143,7 @@ final class MagicShow: NSObject {
     /// cursor ended up. Waits for any other show to finish first.
     static func perform(model: EditorModel, edits: [MagicEdit], as queued: Performer) async {
         while current != nil || MagicState.shared.busy { try? await Task.sleep(nanoseconds: 50_000_000) }
+        guard !model.agents.stopped else { queued.done(nil); return }
         var performer = queued
         performer.start = AgentPresence.shared.take(performer.id)
         guard !edits.isEmpty else {
@@ -182,10 +189,8 @@ final class MagicShow: NSObject {
     /// mouse was when this was called; otherwise from the Magic button.
     /// `recipe` is what the person asked for in the Local tab (read by Apple's on-device model); `done` gets
     /// a sentence on what changed (and anything it couldn't do) once the show is over, and whether it changed anything.
-    static func start(model: EditorModel, fromMouse: Bool, recipe: LocalRecipe = .plain, done: ((String, Bool) -> Void)? = nil) {
-        let state = MagicState.shared
-        guard current == nil, !state.busy, let canvas = TimelineCanvas.current, let window = canvas.window else { return }
-        let click = fromMouse ? window.mouseLocationOutsideOfEventStream : nil
+    private static func inputs(_ model: EditorModel, _ recipe: LocalRecipe)
+        -> (visuals: [MediaAsset], improving: Bool, song: MediaAsset?, newSong: MediaAsset?) {
         let project = model.project
         let offline = Set(project.assets.filter { model.media.isOffline($0) }.map(\.id))
         // With an edit on the timeline, Magic improves that edit (its shots, its song) rather than
@@ -199,14 +204,6 @@ final class MagicShow: NSObject {
                 // Media they named: only those, or not those.
                 && (recipe.keepOnly.isEmpty || recipe.keepOnly.contains(a.id)) && !recipe.takeOut.contains(a.id)
         }
-        guard !visuals.isEmpty else {
-            if let done, recipe.isFocused {
-                done("\(recipe.mediaNames.joined(separator: ", ")) \(recipe.mediaNames.count == 1 ? "isn't" : "aren't") in your \(improving ? "edit" : "Media"), so there was nothing to keep.", false)
-            } else {
-                NSSound.beep()
-            }
-            return
-        }
         // The song: the one the edit uses, or (for a new cut) the longest in the library.
         // (A song, not a sound effect: 8 seconds or more.)
         let songOnTimeline = project.clips.filter { $0.kind == .audio && $0.linkID == nil }
@@ -218,6 +215,51 @@ final class MagicShow: NSObject {
         let song: MediaAsset? = recipe.music == .off ? nil
             : improving ? (newSong ?? songOnTimeline.flatMap { offline.contains($0.id) ? nil : $0 })
             : librarySong
+        return (visuals, improving, song, newSong)
+    }
+
+    /// Bound sessions do not own the visible canvas, playhead or Magic panel.
+    static func editInBackground(_ model: EditorModel) async throws {
+        let base = model.project
+        let id = model.mcpID
+        let input = inputs(model, .plain)
+        guard !input.visuals.isEmpty else { throw MCPToolError("No usable visuals in the project.") }
+        let found = await analyze(input.visuals, song: input.song) { _, _ in }
+        try Task.checkCancellation()
+        guard base == model.project, id == model.mcpID, !model.hasLiveEdit,
+              model.isBackground || (!isRunning && !MagicState.shared.busy) else {
+            throw MCPToolError("The project changed during analysis. Refresh get_project before retrying.")
+        }
+        let plan: MagicPlan?
+        if input.improving {
+            let analyses = Dictionary(found.clips.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+            plan = LocalImprover.plan(project: base, analyses: analyses, music: found.music?.1,
+                                      recipe: .plain, newSong: input.newSong)?.plan
+        } else {
+            plan = AutoPlanner.decide(project: base, clips: found.clips, music: found.music, recipe: .plain)
+                .flatMap { Choreographer.plan(project: base, decision: $0) }
+        }
+        if let plan, !plan.tasks.isEmpty {
+            model.mutate { project in
+                project = plan.base
+                for task in plan.tasks { task.edit.apply(&project, 1) }
+            }
+        }
+    }
+
+    static func start(model: EditorModel, fromMouse: Bool, recipe: LocalRecipe = .plain, done: ((String, Bool) -> Void)? = nil) {
+        let state = MagicState.shared
+        guard current == nil, !state.busy, let canvas = TimelineCanvas.current, let window = canvas.window else { return }
+        let click = fromMouse ? window.mouseLocationOutsideOfEventStream : nil
+        let (visuals, improving, song, newSong) = inputs(model, recipe)
+        guard !visuals.isEmpty else {
+            if let done, recipe.isFocused {
+                done("\(recipe.mediaNames.joined(separator: ", ")) \(recipe.mediaNames.count == 1 ? "isn't" : "aren't") in your \(improving ? "edit" : "Media"), so there was nothing to keep.", false)
+            } else {
+                NSSound.beep()
+            }
+            return
+        }
         state.busy = true
         state.status = nil
         // The thinking show while it studies the clips (one already running, for a request being read, carries on).

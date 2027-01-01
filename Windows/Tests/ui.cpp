@@ -48,6 +48,23 @@ int main(int argc,char**argv) {
     CHECK(window);
     QTest::qWait(200);
     auto find=[&](const QString& name){return item(window->contentItem(),name);};
+    auto pressAgentControl=[&](QString name) {
+        auto* control=find(name);
+        if (!control || !control->isVisible()) return false;
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,control->mapToScene(control->boundingRect().center()).toPoint());
+        QTest::qWait(100);
+        return true;
+    };
+    CHECK(pressAgentControl("projectAgentsButton"));
+    CHECK(pressAgentControl("agentStop0"));
+    CHECK(workspace.agents()->projects()[0].toMap()["agent_writes_stopped"].toBool());
+    CHECK(find("agentStop0")->property("text")=="Resume");
+    CHECK(find("agentBadge0")->property("text")=="Stopped");
+    if (argc==2) CHECK(window->grabWindow().save(QString::fromLocal8Bit(argv[1])+".agents.png"));
+    CHECK(pressAgentControl("agentStop0"));
+    CHECK(!workspace.agents()->projects()[0].toMap()["agent_writes_stopped"].toBool());
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTest::qWait(100);
     auto magic=find("magicButton");
     CHECK(magic);
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,magic->mapToScene(magic->boundingRect().center()).toPoint());

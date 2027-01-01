@@ -263,7 +263,7 @@ void Editor::rebuild() {
     completedParts=0;
     wholePreview=false;
     sdrPreviewFallback=false;
-    busy=!suspended && duration()>0;
+    busy=(!suspended || frameReaders>0) && duration()>0;
     movie=QUrl{};
     const auto direct=busy && !restricted()?preview::directPlan(timeline.state(),library):preview::DirectPlan{};
     liveMovie=direct.source;

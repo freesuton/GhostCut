@@ -30,6 +30,38 @@ extension SelfTest {
         return x1 < 0 ? nil : (x0, x1, y0, y1)
     }
 
+    // Check the actual pixels. A second boundingRect call can still report two lines
+    // even when AppKit draws the last words on a clipped third line.
+    static func multilineTitleTracking() -> Bool {
+        let examples: [(String, String, Double)] = [
+            ("At Melba Gully, you", "can see blue glow worms", 32),
+            ("Yarra Bend Park is just", "twenty minutes from the city", 30),
+            ("It's about A$140 to", "170, wetsuit and gear included", 30),
+        ]
+        var ok = true
+        for (first, last, size) in examples {
+            for (scale, tracking): (CGFloat, Double) in [(1, 1), (2, 1), (2, 10)] {
+                let frame = CGSize(width: 1920 * scale, height: 1080 * scale)
+                let style = TextStyle(string: first + "\n" + last, size: size, tracking: tracking)
+                guard let image = TextRenderer.image(style, renderSize: frame) else { return false }
+                let box = image.extent
+                let bottom = image.transformed(by: CGAffineTransform(translationX: -box.minX, y: -box.minY))
+                let half = CGSize(width: box.width, height: floor(box.height / 2))
+                let ink = inked(pixels(bottom, half), half)
+                let pt = CGFloat(size) * scale
+                let expected = (last as NSString).size(withAttributes: [
+                    .font: TextRenderer.font(style, size: pt), .tracking: pt * CGFloat(tracking / 100)
+                ]).width
+                let width = ink.map { CGFloat($0.x1 - $0.x0 + 1) } ?? 0
+                if abs(width - expected) > pt * 0.5 {
+                    log("TITLE MULTILINE FAIL \(last) at \(pt)pt: ink \(width), expected \(expected)")
+                    ok = false
+                }
+            }
+        }
+        return ok
+    }
+
     private static func said(_ words: [(String, Double)], end: Double) -> CaptionBlock {
         var out: [CaptionBlock.Word] = []
         for (i, w) in words.enumerated() {

@@ -16,7 +16,7 @@ struct TabStrip: View {
     var body: some View {
         GeometryReader { g in
             let tabs = workspace.tabs
-            let (shown, hidden) = split(tabs, width: g.size.width)
+            let (shown, hidden) = split(tabs, width: g.size.width - 32)
             HStack(spacing: 4) {
                 if !hidden.isEmpty {
                     MoreTabsButton(hidden: hidden) { workspace.select($0) }
@@ -30,6 +30,7 @@ struct TabStrip: View {
                     }
                     NewTabButton { workspace.newTab() }
                 }
+                ProjectAgentsButton(workspace: workspace)
             }
         }
         .frame(height: 28)
@@ -150,11 +151,14 @@ private struct TabItem: View {
         let closable = !single || !model.isBlank
         let showsClose = closable && (single ? hovering : active || hovering)
         HStack(spacing: 6) {
-            Text(model.title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(active && !single ? Theme.text : Theme.textDim)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(active && !single ? Theme.text : Theme.textDim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                AgentTabLabel(model: model, agents: model.agents)
+            }
             if model.showsUnsaved {
                 Circle().fill(active ? Theme.textDim : Theme.textFaint).frame(width: 5, height: 5)
             }

@@ -695,7 +695,7 @@ private struct OwnAgentRow: View {
         return """
         Connect to GhostCut, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
         Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens GhostCut when needed), \
-        or at \(MCPServer.endpoint) (Streamable HTTP) while GhostCut is open. Add it to your MCP settings as "ghostcut" \
+        or at \(MCPServer.endpoint) (Streamable HTTP) while GhostCut is open. Add it to your MCP settings as "\(AgentConnect.serverName)" \
         (or use the entry if it's already there). Until its tools appear in a new session, call the address directly. \
         Then call get_project and list_media, and follow the instructions GhostCut sends when you connect.
         """

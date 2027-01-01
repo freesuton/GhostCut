@@ -1,6 +1,8 @@
 # GhostCut Windows 1.4.3 编辑器与 MCP
 
-完整构建提供 50 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取活动工程、片段 ID、选区和当前版本。切换工程或其他人改动时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
+完整构建提供 56 个 Mac 同名工具和 15 个 Windows 编辑器工具。时间以秒计，动画时间从片段起点起算。先调用 `get_project` 获取目标工程、片段 ID、选区和当前版本。更换目标工程或其他人改动目标时间轴后，重新读取工程。若其他客户端或用户只改变了选区，依赖选区的命令会拒绝执行。可通过 `get_project` 确认新选区，或用 `select_clips` 重新指定目标。
+
+通过 `list_projects` 查询工程，用 `open_project` 后台打开或用 `bind_project` 绑定已有工程。`get_project_status` 返回任务和停止状态。`unbind_project` 解除绑定，`activate_project` 主动切换标签页。共享连接可逐次指定 `project_id`。Project Agents 面板中的 Stop 和 Resume 由本机用户控制。参见[多工程后台编辑](../docs/MCP-Workspace.md)。
 
 ## Phase 7.4 预览状态
 
@@ -108,7 +110,7 @@
 
 另外，`download_media`、`look_at_media`、`analyze_media`、`get_frame`、`get_transcript`、`note_media`、`search_media` 与 `auto_edit` 用于自动化素材工作流。
 
-`Workspace.combination` 转换物理按键，`Workspace.restore` 在启动时恢复会话。保存或放弃未保存修改的确认由 `Workspace.answer` 响应本机用户。客户端连接授权、凭据和下载确认同样由本机用户控制。MCP 可打开 Magic 设置面板查看连接。音频分离依赖内置 BandIt，旧式隔离强度在 Windows 使用原声与分离人声的混合比例。
+`Workspace.combination` 转换物理按键，`Workspace.restore` 在启动时恢复会话。保存或放弃未保存修改的确认由 `Workspace.answer` 响应本机用户。关闭正在被 Agent 使用的工程还需本机用户通过 `Workspace.answerAgentClose` 确认。客户端连接授权、凭据和下载确认同样由本机用户控制。MCP 可打开 Magic 设置面板查看连接。音频分离依赖内置 BandIt，旧式隔离强度在 Windows 使用原声与分离人声的混合比例。
 
 ## 画面搜索和自动剪辑
 

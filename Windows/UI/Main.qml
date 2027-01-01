@@ -441,6 +441,7 @@ ApplicationWindow {
         function onReadyToQuit() {root.allowExit=true;Qt.callLater(()=>root.close())}
         function onMissingMedia(){Qt.callLater(root.offerLocate)}
         function onAskSave() {quitDialog.open()}
+        function onAskAgentClose(title) {agentClose.title="Close “"+title+"”?";agentClose.open()}
         function onSwitching() {
             root.captionKey="";root.clearDraft();player.resumeAfterEdit=false;player.pause();snippet.stop();matchBox.close()
             const v=timeline.rememberView()
@@ -458,6 +459,16 @@ ApplicationWindow {
             root.snap=v.snap??true;root.strip=v.strip??true;root.skim=!!v.skim;root.sticky=!!v.sticky;root.audioScrub=!!v.audio
             Qt.callLater(root.restoreTimeline)
             Qt.callLater(root.checkMatch)
+        }
+    }
+    Dialog {
+        id:agentClose;anchors.centerIn:Overlay.overlay;modal:true;width:390
+        contentItem:Label {text:"Agents bound to this project will lose access.";wrapMode:Text.Wrap;padding:14}
+        onRejected:workspace.answerAgentClose(false)
+        onAccepted:workspace.answerAgentClose(true)
+        footer:DialogButtonBox {
+            Tool {text:"Cancel";onClicked:agentClose.reject()}
+            Tool {objectName:"confirmAgentClose";text:"Close Project";onClicked:agentClose.accept()}
         }
     }
     function offerLocate() {
@@ -950,6 +961,7 @@ ApplicationWindow {
                 Tool {text:"Mark";objectName:"markMenuButton";flatStyle:true;enabled:!editor.restricted;onClicked:markMenu.popup()}
                 Tool {text:"View";objectName:"viewMenuButton";flatStyle:true;onClicked:viewMenu.popup()}
                 TabStrip {Layout.fillWidth:true; Layout.minimumWidth:180}
+                ProjectAgents {}
                 Tool {
                     visible:editor.missing>0;text:editor.missing+" missing · Locate…"
                     onClicked:root.offerLocate()

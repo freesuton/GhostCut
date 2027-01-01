@@ -17,6 +17,7 @@ struct Request {
     QJsonObject settings,existing;
     bool adjust=false,force=false;
     bool cancelled=false;
+    QString agent;
 };
 class Job final : public QThread {
     Q_OBJECT

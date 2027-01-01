@@ -18,6 +18,11 @@ Canvas {
         }
         function circle(x,y,r) { c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.stroke() }
         switch (symbol) {
+        case "people":
+            circle(7,6,3);circle(15,7,2.4)
+            c.beginPath();c.arc(7,17,5.8,Math.PI,Math.PI*2);c.closePath();c.stroke()
+            c.beginPath();c.arc(15,16,4.3,Math.PI*1.4,Math.PI*2);c.lineTo(15,16);c.stroke()
+            break
         case "select": line([3,2,16,10,10,11,14,17,11,18,8,12,4,16,3,2]);break
         case "cut": circle(5,14,3);circle(15,14,3);line([7,12,16,3]);line([13,12,4,3]);break
         case "selectBackward":

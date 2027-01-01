@@ -654,8 +654,9 @@ enum TextRenderer {
             .paragraphStyle: para,
         ])
         // Space between letters, on top of the font's kerning.
-        if let tracking = style.tracking, tracking != 0 {
-            attr.addAttribute(.tracking, value: CGFloat(tracking / 100) * pt, range: NSRange(location: 0, length: attr.length))
+        let tracking = CGFloat((style.tracking ?? 0) / 100) * pt
+        if tracking != 0 {
+            attr.addAttribute(.tracking, value: tracking, range: NSRange(location: 0, length: attr.length))
         }
         let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         let bounds = attr.boundingRect(with: CGSize(width: renderSize.width * 0.94, height: .greatestFiniteMagnitude), options: opts)
@@ -675,7 +676,11 @@ enum TextRenderer {
         else { return nil }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        // AppKit can count one extra tracking interval when drawing a line.
+        // Expand the draw rect symmetrically so it won't rewrap into a clipped
+        // row. Keep the bitmap (also used for the selection box) unchanged.
         let r = CGRect(x: pad, y: pad, width: tw, height: th)
+            .insetBy(dx: -ceil(max(0, tracking) / 2), dy: 0)
         if let shadow {
             // One shadow for the letters and their outline together, not one for each.
             let s = shadow.color

@@ -13,7 +13,7 @@ def check(windows: Path, tools: dict) -> None:
     main = (windows / "UI/Main.qml").read_text(encoding="utf-8")
     expected.update("Key." + key for key in re.findall(r'Key\s*\{\s*action:\s*"(\w+)"', main))
 
-    internal = {"Workspace.combination", "Workspace.restore", "Workspace.answer"}
+    internal = {"Workspace.combination", "Workspace.restore", "Workspace.answer", "Workspace.answerAgentClose"}
     mapped = set()
     for line in (windows / "MCP_COVERAGE.md").read_text(encoding="utf-8").splitlines():
         if not re.match(r"\| (Workspace|Editor|Key)\.", line):
@@ -37,6 +37,7 @@ def check(windows: Path, tools: dict) -> None:
     print(f"Checked {len(mapped)} editor, preference and shortcut mappings.")
     bridge = (windows / "Tests/agents.cpp").read_text(encoding="utf-8")
     bridge += (windows / "Tests/magic.cpp").read_text(encoding="utf-8")
+    bridge += (windows / "Tests/workspace.cpp").read_text(encoding="utf-8")
     ui = (windows / "Tests/ui.cpp").read_text(encoding="utf-8")
     calls = set(re.findall(r'\.(?:call|image)\("([a-z_]+)"', bridge))
     calls.update(re.findall(r'"method":"tools/call","params":\{"name":"([a-z_]+)"', ui))

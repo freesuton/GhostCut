@@ -309,6 +309,7 @@ void Editor::stabilize(QString action,QVariantMap options) {
         r.existing=existing;
         r.settings=pendingSettings.contains(c.id)?pendingSettings.value(c.id):existing["settings"].toObject();
         for(auto it=options.cbegin();it!=options.cend();++it)if(it.key()!="force")r.settings[it.key()]=QJsonValue::fromVariant(it.value());
+        r.agent=agentInitiator;
         analysisQueue.enqueue(r);
         ++cameraTotal;
     }
@@ -330,10 +331,15 @@ void Editor::syncAnalysis() {
         }
     }
     analysisErrors.removeIf([&](auto i){return !needed.contains(i.key());});
+    QMap<QString,QString> owners;
+    for (const auto& r:analysisQueue) if (!r.video) owners[r.key]=r.agent;
     analysisQueue.removeIf([&](const Request& r){return !r.video || !matches(r,state,library);});
-    for(const auto& r:audio)if(!analysisErrors.contains(r.key) &&
+    for(auto r:audio)if(!analysisErrors.contains(r.key) &&
         !(activeJob && !activeJob->request.video && activeJob->request.key==r.key && !activeJob->isInterruptionRequested()))
+    {
+        r.agent=owners.value(r.key,agentInitiator);
         analysisQueue.enqueue(r);
+    }
     if(!activeJob && !analysisQueue.empty())analysisTimer.start(180);
     emit analysisChanged();
 }
@@ -356,7 +362,10 @@ void Editor::completeAnalysis() {
     activeJob=nullptr;progress=0;
     job->deleteLater();
     const auto& r=job->request;
-    if(r.cancelled){emit analysisChanged();runAnalysis();return;}
+    const auto agentFinished=[&](QString state) {
+        if (!r.agent.isEmpty()) emit agentAnalysisFinished(r.agent,r.video?"stabilization":"audio_separation",state);
+    };
+    if(r.cancelled){agentFinished("cancelled");emit analysisChanged();runAnalysis();return;}
     if (r.video) {
         ++cameraProcessed;
         if (job->cacheHit) ++cameraHits;
@@ -376,6 +385,8 @@ void Editor::completeAnalysis() {
             break;
         }
     }
+    agentFinished(job->error=="Cancelled"?"cancelled":!job->error.isEmpty()?"failed":
+        r.video && !cameraFailures.isEmpty()?"partial":"completed");
     emit analysisChanged();
     runAnalysis();
     if(waitingExport && !activeJob && analysisQueue.isEmpty()){

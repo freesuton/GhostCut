@@ -9,7 +9,7 @@ import Network
 @MainActor
 final class MCPServer: ObservableObject {
     static let shared = MCPServer()
-    nonisolated static let port: UInt16 = 47920
+    nonisolated static let port: UInt16 = Bundle.main.bundleIdentifier?.hasSuffix(".Dev") == true ? 47921 : 47920
     nonisolated static var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
 
     struct Client: Identifiable {
@@ -17,6 +17,8 @@ final class MCPServer: ObservableObject {
         var name: String
         var lastSeen: Date
         var activeCalls = 0
+        var persistent = false
+        var directEdits = false
     }
 
     @Published private(set) var running = false
@@ -89,6 +91,8 @@ final class MCPServer: ObservableObject {
     }
 
     func stop() {
+        clients.removeAll()
+        MCPWorkspace.shared.reset()
         listener?.cancel()
         listener = nil
         listeningPort = nil
@@ -142,7 +146,10 @@ final class MCPServer: ObservableObject {
         switch req.method {
         case "POST": break
         case "DELETE":
-            if let s = req.headers["mcp-session-id"] { clients[s] = nil }
+            if let s = req.headers["mcp-session-id"], draftToken == nil {
+                clients[s] = nil
+                MCPWorkspace.shared.disconnect(s)
+            }
             return send("200 OK")
         default:
             return send("405 Method Not Allowed", headers: ["Allow": "POST, DELETE"])
@@ -174,12 +181,19 @@ final class MCPServer: ObservableObject {
         let suppliedName = Self.clientName(from: req.headers["x-ghostcut-from"], reported: announced ?? bridged)
 
         if method == "initialize" { session = UUID().uuidString }
+        else if draftToken == nil, let session, clients[session] == nil {
+            // Never silently turn a binding lost on restart into a front-tab edit.
+            let error = Self.error(json["id"], -32002, "Unknown MCP session. Reinitialize and bind the project again.")
+            return send("404 Not Found", (try? JSONSerialization.data(withJSONObject: error)) ?? Data(),
+                        headers: ["Content-Type": "application/json"])
+        }
         // Draft clients belong to the Magic panel. Track external tool calls even if a
         // client sends one without a session header, but do not keep those clients afterward.
         let trackingID = draftToken == nil ? (session ?? (method == "tools/call" && json["id"] != nil ? UUID().uuidString : nil)) : nil
         var requestClient: Client?
         if let trackingID {
             var client = clients[trackingID] ?? Client(id: trackingID, name: "Agent", lastSeen: Date())
+            client.persistent = session != nil
             if let suppliedName { client.name = suppliedName }
             client.lastSeen = Date()
             if method == "tools/call", json["id"] != nil { client.activeCalls += 1 }
@@ -307,7 +321,16 @@ enum MCPHandler {
     nonisolated static func opensGhostCut(_ method: String) -> Bool { method == "tools/call" }
 
     static func handle(_ req: [String: Any], client: MCPServer.Client?, draft token: String? = nil) async -> [String: Any] {
-        if let reply = handshake(req) { return reply }
+        if token != nil, req["method"] as? String == "tools/list" {
+            return ["jsonrpc": "2.0", "id": req["id"] ?? NSNull(), "result": ["tools": MCPTools.editorDefinitions]]
+        }
+        if var reply = handshake(req) {
+            if token != nil, req["method"] as? String == "initialize", var result = reply["result"] as? [String: Any] {
+                result["instructions"] = MCPTools.editorInstructions
+                reply["result"] = result
+            }
+            return reply
+        }
         let id = req["id"]
         let params = req["params"] as? [String: Any] ?? [:]
         func ok(_ result: [String: Any]) -> [String: Any] { ["jsonrpc": "2.0", "id": id ?? NSNull(), "result": result] }
@@ -323,8 +346,19 @@ enum MCPHandler {
                 draft = MCPDraft.find(token)
                 guard draft != nil else { return ok(MCPTools.failure("This Magic edit was stopped or has finished. Stop now.")) }
             }
-            guard let model = draft?.model ?? MCPServer.shared.model else {
-                return ok(MCPTools.failure("GhostCut isn't ready yet."))
+            if token == nil {
+                guard let client, MCPServer.shared.model != nil else {
+                    return ok(MCPTools.failure("GhostCut isn't ready yet."))
+                }
+                do {
+                    let content = try await MCPWorkspace.shared.call(name, args, client: client)
+                    return ok(["content": content, "isError": false])
+                } catch {
+                    return ok(MCPTools.failure((error as? MCPToolError)?.message ?? error.localizedDescription))
+                }
+            }
+            guard let model = draft?.model, args["project_id"] == nil else {
+                return ok(MCPTools.failure("A Magic draft cannot access other projects."))
             }
             // A Magic run's tool calls drive its thinking show.
             if let draft, let show = MagicThinking.current {

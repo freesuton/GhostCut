@@ -415,7 +415,9 @@ void Editor::action(const QString& name,int frame) {
 }
 
 void Editor::recordExport(QString file,QString status) {
-    if (!exportInfo.empty() && !(exportInfo["file"]==file && exportInfo["status"]=="waiting")) {
+    const bool continuing=exportInfo["file"]==file && exportInfo["status"]=="waiting";
+    if (!continuing) ++exportSerial;
+    if (!exportInfo.empty() && !continuing) {
         exportHistory.prepend(exportInfo);
         if (exportHistory.size()>99) exportHistory.removeLast();
     }

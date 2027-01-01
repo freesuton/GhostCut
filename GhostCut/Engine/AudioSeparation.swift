@@ -118,6 +118,15 @@ final class AudioSeparationStore: ObservableObject {
         }
     }
 
+    func jobToken(_ key: SeparationKey) -> UUID? { jobs[key]?.token }
+
+    func cancelAgentJob(_ key: SeparationKey, token: UUID) {
+        guard jobs[key]?.token == token, exporting[key] == nil else { return }
+        cancel(key)
+        // Prevent a playback rebuild from immediately restarting cancelled inference.
+        failures[key] = "Separation stopped. Retry or restore Original."
+    }
+
     private func cancel(_ key: SeparationKey) {
         jobs.removeValue(forKey: key)?.task.cancel()
         progress[key] = nil

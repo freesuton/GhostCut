@@ -45,10 +45,24 @@ Magic* Workspace::magic() {
 Workspace::Tab Workspace::makeTab(QString id) {
     auto* model=new Editor();
     model->setParent(this);
+    model->documentId=Project::uuid();
     auto* timer=new QTimer(model);
     timer->setSingleShot(true);
     connect(model,&Editor::problem,this,&Workspace::problem);
+    connect(model,&Editor::agentAnalysisFinished,hub,[this,model](QString name,QString tool,QString state){
+        if (indexOf(model)<0) return;
+        if (hub->activity.value(model->documentId).stopped) {
+            emit hub->changed();
+            return;
+        }
+        auto& a=hub->activity[model->documentId];
+        a.name=name;
+        a.tool=tool;
+        a.state=state;
+        emit hub->changed();
+    });
     connect(model,&Editor::modified,this,[this,model,timer]{
+        ++model->documentRevision;
         if (current==model) emit edited();
         for (auto& t:pages) if (t.model==model) {
             if (!t.dirty) {t.dirty=true;emit tabsChanged();}
@@ -69,7 +83,7 @@ int Workspace::active() const {
 QVariantList Workspace::tabs() const {
     QVariantList result;
     for (const auto& t:pages) result.append(QVariantMap{{"name",t.path.isEmpty()?"Untitled":QFileInfo(t.path).completeBaseName()},
-        {"path",t.path},{"dirty",t.dirty},{"blank",t.path.isEmpty() && t.model->blank() && !t.dirty}});
+        {"project_id",t.model->documentId},{"path",t.path},{"dirty",t.dirty},{"blank",t.path.isEmpty() && t.model->blank() && !t.dirty}});
     return result;
 }
 
@@ -177,6 +191,47 @@ void Workspace::openRecent(int index) {
 }
 void Workspace::clearRecent() {recents.clear();emit tabsChanged();remember();}
 
+int Workspace::indexOf(Editor* model) const {
+    for (int i=0;i<pages.size();++i) if (pages[i].model==model) return i;
+    return -1;
+}
+
+Editor* Workspace::document(const QString& id) const {
+    for (auto& t:pages) if (t.model->documentId==id) return t.model;
+    return nullptr;
+}
+
+Editor* Workspace::openBackground(QString path) {
+    path=QDir::fromNativeSeparators(path);
+    QFileInfo info(path);
+    if (!QDir::isAbsolutePath(path) || path.startsWith("//") || path.startsWith(":") ||
+        !QStringList{"ghostcut","room","cutplay"}.contains(info.suffix().toLower()) || !info.isFile())
+        throw QString("Expected an absolute local project path.");
+    path=normalized(path);
+    for (auto& t:pages) if (same(t.path,path)) return t.model;
+    auto t=makeTab();
+    t.model->suspended=true;
+    if (!t.model->load(path,QFileInfo(path).absolutePath())) {
+        auto reason=t.model->status();
+        t.model->deleteLater();
+        throw QString("Could not open project. ")+reason;
+    }
+    t.path=path;
+    t.fingerprint=fingerprint(path);
+    pages.append(t);
+    note(path);
+    emit tabsChanged();
+    remember();
+    return t.model;
+}
+
+bool Workspace::saveDocument(Editor* model) {
+    const int index=indexOf(model);
+    if (index<0 || !closing.empty() || quitting || pages.at(index).path.isEmpty()) return false;
+    auto& t=pages[index];
+    return saveTo(t,t.path);
+}
+
 bool Workspace::open(QUrl url) {
     if (!url.isLocalFile()) return false;
     QString path=normalized(url.toLocalFile());
@@ -187,7 +242,7 @@ bool Workspace::open(QUrl url) {
     }
     t.path=path;t.fingerprint=fingerprint(path);
     int index=active(); auto* old=current;
-    bool replace=old->blank() && !old->importing() && pages[index].path.isEmpty() && !pages[index].dirty;
+    bool replace=!hub->reserved(old) && old->blank() && !old->importing() && pages[index].path.isEmpty() && !pages[index].dirty;
     pages.insert(index+1,t);note(path);select(index+1);
     if (replace) {pages.removeAt(index);old->deleteLater();emit tabsChanged();remember();}
     if (current->missing()) emit missingMedia();
@@ -216,6 +271,10 @@ bool Workspace::saveTo(Tab& t,const QString& path) {
     }
     if (!t.model->write(path,QFileInfo(path).absolutePath())) {emit problem(t.model->status());return false;}
     t.fingerprint=fingerprint(path);
+    if (!t.path.isEmpty() && !same(path,t.path)) {
+        hub->forget(t.model);
+        t.model->documentId=Project::uuid();
+    }
     t.path=path; t.dirty=false; t.delay->stop();
     if (!home.isEmpty()) QFile::remove(recovery(t));
     emit tabsChanged();return true;
@@ -233,6 +292,11 @@ bool Workspace::save(QUrl url) {
         }
     }
     path=normalized(path);
+    if (!t.path.isEmpty() && !same(path,t.path) && (hub->working(t.model) || t.model->exporting())) {
+        emit problem("Wait for current tasks before saving to a different file.");
+        closing.clear();
+        return false;
+    }
     if (!saveTo(t,path)) {closing.clear();return false;}
     note(path);emit tabsChanged();remember();
     if (!closing.empty()) proceed();
@@ -254,6 +318,7 @@ void Workspace::drop(Editor* model) {
     if (pages.size()==1) newTab();
     else if (model==current) {int i=active();select(i+1<pages.size()?i+1:i-1);}
     for (int i=0;i<pages.size();++i) if (pages[i].model==model) {
+        hub->forget(model);
         auto t=pages.takeAt(i);t.delay->stop();
         if (!home.isEmpty()) QFile::remove(recovery(t));
         model->deleteLater();break;
@@ -274,6 +339,13 @@ void Workspace::quit() {
     proceed();
 }
 
+void Workspace::answerAgentClose(bool allow) {
+    if (!awaitingAgentClose || closing.value(0)!=awaitingAgentClose) return;
+    confirmedAgentClose=allow?awaitingAgentClose.data():nullptr;
+    awaitingAgentClose=nullptr;
+    if (allow) proceed(); else answer("cancel");
+}
+
 void Workspace::proceed() {
     while (!closing.empty()) {
         auto* model=closing.first();
@@ -283,12 +355,22 @@ void Workspace::proceed() {
         }
         auto it=std::find_if(pages.begin(),pages.end(),[&](auto& t){return t.model==model;});
         if (it==pages.end()) {closing.removeFirst();continue;}
+        if (hub->working(model)) {
+            emit problem("Stop agent tasks or wait for them to finish before closing this project.");
+            closing.clear();return;
+        }
+        if (hub->reserved(model) && confirmedAgentClose!=model) {
+            awaitingAgentClose=model;
+            emit askAgentClose(tabs().at(indexOf(model)).toMap()["name"].toString());
+            return;
+        }
         if (it->dirty && automatic && !model->restricted() && (!it->path.isEmpty() || quitting)) {
             if (!flush(*it)) {select(int(it-pages.begin()));emit askSave();return;}
         }
         if (it->dirty && !(quitting && automatic && !home.isEmpty() && it->path.isEmpty() && !model->restricted())) {
             select(int(it-pages.begin()));emit askSave();return;
         }
+        confirmedAgentClose=nullptr;
         closing.removeFirst();
         if (!quitting) drop(model);
     }
@@ -303,10 +385,11 @@ void Workspace::proceed() {
 }
 
 void Workspace::answer(QString choice) {
-    if (choice=="cancel") {discardOnQuit.clear();closing.clear();return;}
+    if (choice=="cancel") {confirmedAgentClose=nullptr;awaitingAgentClose=nullptr;discardOnQuit.clear();closing.clear();return;}
     if (closing.isEmpty()) return;
     if (choice=="save") {save();return;}
     if (choice!="discard") return;
+    confirmedAgentClose=nullptr;
     auto* model=closing.takeFirst();
     if (quitting) {
         // Defer losing any recovery copy until every tab agreed to quit.

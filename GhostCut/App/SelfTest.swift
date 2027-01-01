@@ -8,6 +8,19 @@ import AVFoundation
 enum SelfTest {
     nonisolated static func runIfRequested() {
         let args = CommandLine.arguments
+        if args.contains("--workspace-check"), args.contains("--selftest") {
+            Task { @MainActor in
+                do {
+                    try await workspaceCheck()
+                    print("PASS project agent cursor, stop, export cancellation, isolation and resume")
+                    exit(0)
+                } catch {
+                    print("FAIL workspace check: \(error)")
+                    exit(1)
+                }
+            }
+            while true { RunLoop.main.run(until: Date(timeIntervalSinceNow: 1)) }
+        }
         if let i = args.firstIndex(of: "--separation-check"), args.count > i + 2 {
             let file = URL(fileURLWithPath: args[i+1])
             let folder = URL(fileURLWithPath: args[i+2])
@@ -2372,6 +2385,7 @@ enum SelfTest {
             log("TITLE TRACKING \(good ? "OK" : "FAIL") widths=\(Int(w.0))/\(Int(w.1))/\(Int(w.2)) falls=\(falls) (\(Int(lean(right))) \(Int(lean(left)))) offsets=\(offsets) opens=\(opens) kept=\(kept)")
             ok = ok && good
         }
+        ok = multilineTitleTracking() && ok
         // @folder: a folder in Media, with the folders inside it; two folders of the same name are told apart by
         // their path; Magic and the AI apps are told exactly which files it holds.
         do {
@@ -3135,10 +3149,10 @@ enum SelfTest {
             [mcp_servers.other]
             command = "other"
 
-            [mcp_servers.ghostcut]
+            [mcp_servers.\(AgentConnect.serverName)]
             command = "old"
 
-            [mcp_servers.ghostcut.env]
+            [mcp_servers.\(AgentConnect.serverName).env]
             A = "1"
 
             [features]
@@ -3159,7 +3173,7 @@ enum SelfTest {
                 let sections = on.components(separatedBy: "\n").filter { $0.hasPrefix("[") }
                 let codexOK = c.codexConnected && on.contains("command = \"other\"") && on.contains("js_repl = false")
                     && !on.contains("\"old\"") && !on.contains("A = \"1\"")
-                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.ghostcut]"]
+                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.\(AgentConnect.serverName)]"]
                 try c.disconnectCodex()
                 let off = try String(contentsOf: config, encoding: .utf8)
                 let offOK = !c.codexConnected && off.contains("[mcp_servers.other]") && off.contains("[features]")
@@ -3176,7 +3190,7 @@ enum SelfTest {
                 let server = manifest["server"] as? [String: Any]
                 let launcher = out.appendingPathComponent("server/ghostcut-mcp")
                 let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
-                let claudeOK = manifest["name"] as? String == "ghostcut" && manifest["manifest_version"] as? String == "0.3"
+                let claudeOK = manifest["name"] as? String == AgentConnect.serverName && manifest["manifest_version"] as? String == "0.3"
                     && server?["type"] as? String == "binary" && (manifest["tools"] as? [Any])?.count == MCPTools.definitions.count
                     && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
                     && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)

@@ -8,6 +8,8 @@
 #include <QSaveFile>
 #include <QUuid>
 #include <QUrl>
+#include <QDateTime>
+#include <QScopedValueRollback>
 
 namespace {
 struct Provider {QString key,name,color;};
@@ -29,6 +31,10 @@ QString json(QJsonObject obj) {return QString::fromUtf8(QJsonDocument(obj).toJso
 AgentHub::AgentHub(Workspace* w,QString home):QObject(w),workspace(w) {
     connect(w,&Workspace::switching,this,&AgentHub::invalidate);
     connect(w,&Workspace::edited,this,[this]{++revision;});
+    connect(w,&Workspace::switched,this,[this]{playhead=workspace->view()["frame"].toInt();emit changed();});
+    connect(w,&Workspace::tabsChanged,this,&AgentHub::changed);
+    activityTimer.setInterval(200);
+    connect(&activityTimer,&QTimer::timeout,this,&AgentHub::refreshActivity);
     if (home.isEmpty()) return;
     folder=home+"/Magic";
     for (const auto& p:providers) {
@@ -39,10 +45,10 @@ AgentHub::AgentHub(Workspace* w,QString home):QObject(w),workspace(w) {
     }
 }
 void AgentHub::invalidate() {
-    ++tabEpoch;
     ++revision;
     playhead=0;
-    for (auto& s:sessions) {s.cursor.clear();s.seen=-1;s.undos=s.redos=0;}
+    // Invalidate only the foreground read. Explicit project contexts can share this bridge.
+    for (auto& s:sessions) if (!s.pending && !s.scoped) s.contexts.remove(s.target);
     emit changed();
 }
 QVariantList AgentHub::clients() const {
@@ -57,7 +63,11 @@ QVariantList AgentHub::clients() const {
 }
 QVariantList AgentHub::cursors() const {
     QVariantList out;
-    for (const auto& s:sessions) if (!s.cursor.isEmpty()) out.append(s.cursor);
+    if (!workspace->editor()) return out;
+    for (const auto& s:sessions) {
+        auto it=s.contexts.constFind(workspace->editor()->documentId);
+        if (it!=s.contexts.cend() && it->cursorUntil>QDateTime::currentMSecsSinceEpoch()) out.append(it->cursor);
+    }
     return out;
 }
 QString AgentHub::config(QString key) const {
@@ -172,7 +182,8 @@ void AgentHub::read(QLocalSocket* socket) {
         }
         if (!destination->sessions.contains(socket)) {
             auto fresh=live;
-            fresh.seen=-1;fresh.undos=fresh.redos=0;fresh.selection.clear();
+            fresh.contexts.clear();fresh.binding.clear();fresh.target.clear();fresh.task=nullptr;
+            fresh.pending=fresh.writing=fresh.scoped=false;
             destination->sessions.insert(socket,fresh);
         }
         auto& session=destination->sessions[socket];
@@ -189,16 +200,9 @@ void AgentHub::read(QLocalSocket* socket) {
 void AgentHub::point(Session& s,int frame,int track) {
     QString color;
     for (const auto& p:providers) if (p.key==s.key) color=p.color;
-    s.cursor={{"name",s.name},{"color",color},{"frame",frame},{"track",track}};
-    auto* socket=s.socket;
-    auto* timeout=socket->findChild<QTimer*>("cursorExpiry");
-    if (!timeout) {
-        timeout=new QTimer(socket);timeout->setSingleShot(true);timeout->setObjectName("cursorExpiry");
-        connect(timeout,&QTimer::timeout,this,[this,socket]{
-            if (sessions.contains(socket)) {sessions[socket].cursor.clear();emit changed();}
-        });
-    }
-    timeout->start(12000);
+    s.doc().cursor={{"name",s.name},{"color",color},{"frame",frame},{"track",track}};
+    s.doc().cursorUntil=QDateTime::currentMSecsSinceEpoch()+12000;
+    QTimer::singleShot(12010,this,&AgentHub::changed);
     emit changed();
 }
 
@@ -259,7 +263,7 @@ QJsonObject AgentHub::request(Session& session,QByteArray data) {
         result={{"protocolVersion",versions.contains(asked)?asked:versions.first()},
                 {"serverInfo",QJsonObject{{"name","ghostcut-dev"},{"version",GHOSTCUT_VERSION}}},
                 {"capabilities",QJsonObject{{"tools",QJsonObject{}}}},
-                {"instructions","Call get_project before editing and after external changes. Times are in seconds. Only the active project is available."}};
+                {"instructions",privateDraft?"Call get_project before editing this private draft.":"Use open_project or bind_project to work without switching tabs. On shared connections pass project_id on each call. Read get_project before editing and after external changes. Times are seconds."}};
         session.ready=true;
         emit changed();
     } else if (method!="ping") {
@@ -282,7 +286,8 @@ QJsonObject AgentHub::request(Session& session,QByteArray data) {
             for (auto t:all) if (safe.contains(t.toObject()["name"].toString())) selected.append(t);
             return selected;
         }();
-        const auto& tools=privateDraft?allowed:all;
+        static const auto live=liveDefinitions();
+        const auto& tools=privateDraft?allowed:live;
         if (method=="tools/list") result["tools"]=tools;
         else if (method=="tools/call") {
             if (sealed && params["name"]!="magic_draft") return error(-32002,"This draft is already in review.");
@@ -300,43 +305,68 @@ QJsonObject AgentHub::request(Session& session,QByteArray data) {
                     throw QString("Load external LUTs in the main editor.");
                 if (privateDraft) emit draftTool(name);
                 bool readOnly=def["annotations"].toObject()["readOnlyHint"].toBool();
-                if (name=="get_project") {
-                    if (session.seen!=revision) session.undos=session.redos=0;
-                    session.seen=revision;
-                }
-                if (!readOnly && session.seen!=revision)
-                    throw QString("Project changed or not yet read. Call get_project before editing.");
-                const bool navigation=name=="workspace_action" || name=="set_preferences" || name=="set_shortcut" ||
-                    name=="set_editor_view" || (name=="media_action" && QStringList{"browse","relink","relink_folder"}.contains(args["action"].toString()));
-                if (!readOnly && workspace->editor()->restricted() && name!="playback" && !navigation)
-                    throw QString("This project is preview-only.");
-                if (AgentTask::handles(name)) {
-                    session.pending=true;
-                    auto* job=new AgentTask(this,session.socket,msg["id"],name,args);
-                    if (privateDraft) job->setParent(this);
-                    job->start();
-                    return {};
-                }
-                auto before=revision;
-                auto epoch=tabEpoch;
-                auto commits=workspace->editor()->undoSerial();
-                const auto selectionBefore=workspace->editor()->timeline.state().selected;
-                auto value=execute(session,name,args);
-                // A different client can change selection without changing the revision.
-                // Only adopt an implicit selection made by this call.
-                if (!readOnly && epoch==tabEpoch && selectionBefore!=workspace->editor()->timeline.state().selected)
-                    session.selection=workspace->editor()->timeline.state().selected;
-                if (epoch==tabEpoch && before!=revision) {
-                    if (name!="history") {
-                        auto count=workspace->editor()->undoSerial()-commits;
-                        session.undos=count>0?qMin(100,session.undos+int(count)):0;
-                        session.redos=0;
+                static const QSet<QString> management{"list_projects","open_project","bind_project","unbind_project","activate_project","get_project_status"};
+                QJsonValue value;
+                if (!privateDraft && management.contains(name)) {
+                    value=route(session,name,args);
+                } else {
+                    auto explicitId=args.take("project_id");
+                    if (!explicitId.isUndefined() && explicitId.toString().isEmpty()) throw QString("Invalid project_id.");
+                    session.scoped=!explicitId.isUndefined() || !session.binding.isEmpty();
+                    if (explicitId.isUndefined() && !session.binding.isEmpty() && !owns(session))
+                        throw QString("Project binding expired. Use bind_project again.");
+                    session.target=explicitId.toString(session.binding.isEmpty()?workspace->editor()->documentId:session.binding);
+                    auto* model=target(session);
+                    if (session.binding==session.target && owns(session)) session.touched=QDateTime::currentMSecsSinceEpoch();
+                    auto& context=session.doc();
+                    if (name=="get_project") {
+                        if (context.seen!=model->documentRevision) context.undos=context.redos=0;
+                        context.seen=model->documentRevision;
                     }
-                    session.seen=revision;
+                    if (!readOnly) {
+                        checkWriter(model,session);
+                        if (context.seen!=model->documentRevision)
+                            throw QString("Project changed or not yet read. Call get_project before editing.");
+                    }
+                    if (session.scoped && name=="workspace_action") throw QString("Use project tools for scoped requests.");
+                    if (model!=workspace->editor() && QStringList{"playback","get_editor_view","set_editor_view","magic_draft","set_preferences","set_shortcut"}.contains(name))
+                        throw QString("This command requires the visible editor. Use activate_project explicitly.");
+                    const bool navigation=name=="workspace_action" || name=="set_preferences" || name=="set_shortcut" ||
+                        name=="set_editor_view" || (name=="media_action" && QStringList{"browse","relink","relink_folder"}.contains(args["action"].toString()));
+                    if (!readOnly && model->restricted() && name!="playback" && !navigation)
+                        throw QString("This project is preview-only.");
+                    session.tool=name;
+                    session.writing=!readOnly;
+                    if (AgentTask::handles(name)) {
+                        session.pending=true;
+                        auto* job=new AgentTask(this,session.socket,msg["id"],name,args);
+                        if (privateDraft) job->setParent(this);
+                        session.task=job;
+                        job->start();
+                        emit changed();
+                        return {};
+                    }
+                    const auto before=model->documentRevision;
+                    auto commits=model->undoSerial();
+                    const auto selectionBefore=model->timeline.state().selected;
+                    QScopedValueRollback initiator(model->agentInitiator,readOnly?QString():session.name);
+                    value=execute(session,name,args);
+                    if (workspace->document(session.target)==model && name!="workspace_action") {
+                        if (!readOnly && selectionBefore!=model->timeline.state().selected) context.selection=model->timeline.state().selected;
+                        if (before!=model->documentRevision) {
+                            if (name!="history") {
+                                auto count=model->undoSerial()-commits;
+                                context.undos=count>0?qMin(100,context.undos+int(count)):0;
+                                context.redos=0;
+                            }
+                            context.seen=model->documentRevision;
+                        }
+                    }
+                    finishCall(session,true);
                 }
                 auto content=value.isArray()?QJsonDocument(value.toArray()):QJsonDocument(value.toObject());
                 text=QString::fromUtf8(content.toJson(QJsonDocument::Compact));
-            } catch (const QString& reason) {failed=true;text=reason;}
+            } catch (const QString& reason) {finishCall(session,false);failed=true;text=reason;}
             result={{"isError",failed},{"content",QJsonArray{QJsonObject{{"type","text"},{"text",text}}}}};
         } else return error(-32601,"Method not found");
     }

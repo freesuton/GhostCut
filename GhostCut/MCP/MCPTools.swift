@@ -6,11 +6,17 @@ struct MCPToolError: Error {
     init(_ message: String) { self.message = message }
 }
 
-/// The tools agents get. Reading is instant; every change to the cut is played by the agent's own
-/// cursor (dragging from the library, trimming edges, working the grade panel) and is one undo step.
+/// Tools shared by focused, project-scoped and draft clients.
 @MainActor
 enum MCPTools {
     static let instructions = """
+    For a specific project use open_project(path) or list_projects then bind_project(project_id). \
+    This pins this MCP session without switching tabs. On shared connections use bind:false when opening \
+    and pass project_id on EVERY tool call instead. Check get_project before editing. Release with unbind_project \
+    when finished. Without a binding or explicit ID the front tab is used. Only activate_project switches tabs.
+    """ + " " + editorInstructions
+
+    static let editorInstructions = """
     GhostCut is a video editor. Times are in seconds. Video tracks are V1, V2, … (V1 is the bottom; \
     higher tracks cover lower ones) and audio tracks are A1, A2, …. A video with sound is placed as a \
     linked pair: moving, trimming or deleting either moves both. Placing, moving or trimming a clip, \
@@ -18,7 +24,7 @@ enum MCPTools {
     get_project and list_media; analyze_media finds a clip's best moments or a song's beats; \
     look_at_media shows you a clip or photo, and get_frame shows you the cut; search_media finds shots by what they \
     show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
-    back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
+    back next time, so trust a clip's notes and look again only for an exact frame. Each edit can be undone with history. \
     auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
     loudness target).
     """
@@ -52,7 +58,35 @@ enum MCPTools {
     private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
     private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
 
+    static let readOnlyNames = Set(editorDefinitions.compactMap { definition -> String? in
+        guard let hints = definition["annotations"] as? [String: Bool], hints["readOnlyHint"] == true else { return nil }
+        return definition["name"] as? String
+    })
+
     static var definitions: [[String: Any]] {
+        let id = str("Open document ID from list_projects. Overrides this session's binding for one call.")
+        let scoped = editorDefinitions.map { definition -> [String: Any] in
+            var item = definition
+            var schema = item["inputSchema"] as! [String: Any]
+            var properties = schema["properties"] as! [String: Any]
+            properties["project_id"] = id
+            schema["properties"] = properties
+            item["inputSchema"] = schema
+            return item
+        }
+        return scoped + [
+            tool("list_projects", "List projects", "List open documents, their IDs, paths, activity and this session's binding.", readOnly: true),
+            tool("open_project", "Open project", "Open an existing project in the background. Binds by default for initialized sessions.",
+                 ["path": str("Absolute .ghostcut, .room or .cutplay path."), "bind": ["type": "boolean"]], required: ["path"]),
+            tool("bind_project", "Bind project", "Reserve this project for this session's writes until unbound, disconnected or idle for 15 minutes.",
+                 ["project_id": id], required: ["project_id"]),
+            tool("get_project_status", "Project status", "Check the target, binding, running tools, media loading and background work.", ["project_id": id], readOnly: true),
+            tool("unbind_project", "Unbind project", "Release this session's reservation. Future calls without IDs follow the front tab.", ["project_id": id]),
+            tool("activate_project", "Show project", "Switch visible tabs only when the user asks. Does not change bindings.", ["project_id": id], required: ["project_id"])
+        ]
+    }
+
+    static var editorDefinitions: [[String: Any]] {
         [
             tool("get_project", "Get project", "The sequence (size, frame rate, length), tracks, and every clip with its id, track, times, source, grade, sound and transition.", readOnly: true),
             tool("list_media", "List media", "Everything in the library: id, name, kind (video, audio, image), the folder it's in, length, size, frame rate, what it shows, whether people talk in it, and notes saved from looking at it before.", readOnly: true),
@@ -162,9 +196,17 @@ enum MCPTools {
         case "analyze_stabilization", "get_stabilization", "set_stabilization",
              "get_stabilization_status", "cancel_stabilization", "reset_stabilization":
             try notInMagic()
-            return json(try StabilizationTools.call(name, args, model:model))
+            let job = model.stabilizationJob
+            let previous = job.generation
+            let response = try StabilizationTools.call(name, args, model:model)
+            if let client, job.active != nil, job.generation != previous {
+                model.agents.trackStabilization(job, agent: client.name)
+            }
+            return json(response)
         case "get_project":
-            return json(projectJSON(p, media: model.media, title: model.title, playhead: draft?.playhead ?? model.playhead))
+            var result = projectJSON(p, media: model.media, title: model.title, playhead: draft?.playhead ?? model.playhead)
+            if draft == nil { result["project_id"] = model.mcpID }
+            return json(result)
 
         case "list_media":
             // Labels most of the library shares ("structure", "people" in a vlog) don't tell clips apart: left out.
@@ -186,11 +228,12 @@ enum MCPTools {
         case "import_media":
             try notInMagic()
             let paths = args["paths"] as? [String] ?? []
+            guard !paths.isEmpty else { throw MCPToolError("Supply media paths.") }
             let urls = paths.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             let missing = urls.filter { !FileManager.default.fileExists(atPath: $0.path) }
             guard missing.isEmpty else { throw MCPToolError("No file at " + missing.map(\.path).joined(separator: ", ")) }
             let assets: [MediaAsset] = await withCheckedContinuation { cont in
-                model.importFiles(urls, offerMatch: false) { cont.resume(returning: $0) }
+                model.importFiles(urls, offerMatch: false, agent: model.agents) { cont.resume(returning: $0) }
             }
             return json(["imported": assets.map(assetJSON), "failed": urls.count - assets.count])
 
@@ -206,8 +249,9 @@ enum MCPTools {
             } catch let e as MediaDownload.Failure {
                 throw MCPToolError(e.message)
             }
+            try Task.checkCancellation()
             let assets: [MediaAsset] = await withCheckedContinuation { cont in
-                model.importFiles([file], offerMatch: false) { cont.resume(returning: $0) }
+                model.importFiles([file], offerMatch: false, agent: draft == nil ? model.agents : nil) { cont.resume(returning: $0) }
             }
             guard let asset = assets.first else { throw MCPToolError("Downloaded it, but couldn't add it to the library.") }
             draft?.addAsset(asset)
@@ -319,7 +363,7 @@ enum MCPTools {
                 let free = p.videoTracks.dropFirst().first { t in !p.clips.contains { $0.trackID == t.id && $0.start < start + length && $0.end > start } }
                 if let t = free?.id {
                     track = t
-                } else if draft != nil {
+                } else if draft != nil || client?.directEdits == true {
                     // None free: a new one on top, in the same step as the title.
                     track = UUID()
                     edits.append(addTrackEdit(.video, id: track))
@@ -585,7 +629,9 @@ enum MCPTools {
                 return text("Playhead at \(String(format: "%.3f", draft.playhead))s. Playback is off while making a Magic edit; use get_frame to see the cut.")
             }
             switch args["action"] as? String {
-            case "play": model.play()
+            case "play":
+                guard !model.isBackground else { throw MCPToolError("Background projects stay paused. Use get_frame to inspect the cut.") }
+                model.play()
             case "pause": model.pause()
             case "seek": model.seek(to: max(0, try numArg(args, "time")))
             default: throw MCPToolError("action is play, pause or seek.")
@@ -618,16 +664,20 @@ enum MCPTools {
 
         case "auto_edit":
             try notInMagic()
-            while MagicShow.isRunning || MagicState.shared.busy { try? await Task.sleep(nanoseconds: 50_000_000) }
+            if model.isBackground || client?.directEdits == true {
+                try await MagicShow.editInBackground(model)
+                return json(projectJSON(model.project, media: model.media, title: model.title, playhead: model.playhead))
+            }
+            while MagicShow.isRunning || MagicState.shared.busy { try await Task.sleep(nanoseconds: 50_000_000) }
             MagicShow.start(model: model, fromMouse: false)
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            while MagicShow.isRunning || MagicState.shared.busy { try? await Task.sleep(nanoseconds: 100_000_000) }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            while MagicShow.isRunning || MagicState.shared.busy { try await Task.sleep(nanoseconds: 100_000_000) }
             return json(projectJSON(model.project, media: model.media, title: model.title, playhead: model.playhead))
 
         case "save_project":
             try notInMagic()
             guard model.fileURL != nil else { throw MCPToolError("This project has never been saved; ask the person to save it (File > Save).") }
-            model.save()
+            guard model.save() else { throw MCPToolError("Could not save this project.") }
             return text("Saved.")
 
         default:
@@ -641,7 +691,17 @@ enum MCPTools {
     /// Plays edits with the agent's cursor and waits until they're done; during a Magic edit, just
     /// makes them in the draft.
     private static func perform(_ edits: [MagicEdit], _ model: EditorModel, _ client: MCPServer.Client?, _ draft: MCPDraft?) async throws {
+        try Task.checkCancellation()
         if let draft { return draft.apply(edits) }
+        if model.isBackground || client?.directEdits == true {
+            model.mutate { project in
+                for edit in edits { edit.apply(&project, 1) }
+            }
+            if let client, MagicShow.animated, let id = edits.last?.clipID, model.project.clip(id) != nil {
+                model.agents.point(at: id, agent: client.name)
+            }
+            return
+        }
         reveal(edits, model)
         let name = client?.name ?? "Agent"
         let identity = client?.id ?? name
@@ -1133,6 +1193,11 @@ extension MCPTools {
         switch name {
         case "export":
             if draft != nil { throw MCPToolError("export isn't available while making a Magic edit; the person can export it when it's done.") }
+            if args["format"] as? String != "audio", BaseVideo.track == nil {
+                await BaseVideo.load()
+                try Task.checkCancellation()
+                guard BaseVideo.track != nil else { throw MCPToolError("The base video could not be loaded.") }
+            }
             model.commitLive()
             let q = model.project
             guard !q.clips.isEmpty else { throw MCPToolError("The timeline is empty.") }
@@ -1172,18 +1237,22 @@ extension MCPTools {
             if base.isEmpty { base = model.title }
             var url = folder.appendingPathComponent(base + "." + s.fileExtension)
             var n = 2
-            while fm.fileExists(atPath: url.path) || model.exports.items.contains(where: { $0.url == url }) {
+            let destinations = Set(Workspace.shared.tabs.flatMap { $0.exports.items.map { $0.url.standardizedFileURL } })
+            while fm.fileExists(atPath: url.path) || destinations.contains(url.standardizedFileURL) {
                 url = folder.appendingPathComponent("\(base) \(n).\(s.fileExtension)")
                 n += 1
             }
             model.exports.add(project: q, media: model.media, settings: s, url: url)
+            if let client, draft == nil, let id = model.exports.items.last?.id {
+                model.agents.trackExport(model.exports, id: id, agent: client.name)
+            }
             let size = s.renderSize(for: s.output(q))
             var out: [String: Any] = ["file": url.path, "size": s.format == .wav ? "audio" : "\(Int(size.width))×\(Int(size.height))",
                                       "status": "started"]
             if args["wait"] as? Bool == true {
                 let started = Date()
                 while Date().timeIntervalSince(started) < 240 {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    try await Task.sleep(nanoseconds: 500_000_000)
                     guard let item = model.exports.items.first(where: { $0.url == url }) else { break }
                     switch item.status {
                     case .done:
@@ -1306,6 +1375,25 @@ extension MCPTools {
             func removes(_ v: Any?) -> Bool { v as? Bool == false || (v as? [String: Any])?["remove"] as? Bool == true }
             // Voice Isolation goes on the sound: this clip if it's sound, else the sound linked to it.
             var enhanceEdits: [MagicEdit] = []
+            var voiceTargets: [UUID] = []
+            let existing = Set(args["voice_isolation"] == nil ? [] : p.clips.compactMap { SeparationKey($0, in: p) })
+            defer {
+                if let client, draft == nil, !voiceTargets.isEmpty, !model.agents.stopped {
+                    let q = model.project
+                    let keys = Set(voiceTargets.compactMap { id in
+                        q.clip(id).flatMap { SeparationKey($0, in: q) }
+                    }).subtracting(existing)
+                    if !keys.isEmpty {
+                        let audio = model.media.separation
+                        audio.update(q.clips.filter { $0.kind == .audio }, in: q, media: model.media)
+                        for key in keys {
+                            if let token = audio.jobToken(key) {
+                                model.agents.trackSeparation(audio, key: key, token: token, agent: client.name)
+                            }
+                        }
+                    }
+                }
+            }
             if args["voice_isolation"] != nil {
                 let sounds = c.kind == .audio ? [c] : p.clips.filter { $0.kind == .audio && $0.linkID != nil && $0.linkID == c.linkID }
                 guard !sounds.isEmpty else { throw MCPToolError("\(p.name(of: c)) has no sound to enhance.") }
@@ -1329,6 +1417,7 @@ extension MCPTools {
                             e = v
                         }
                     }
+                    voiceTargets.append(snd.id)
                     let value = e
                     enhanceEdits.append(.change(snd.id, "Voice Isolation") { q in if let i = q.index(of: snd.id) { q.clips[i].voiceIsolation = value } })
                 }

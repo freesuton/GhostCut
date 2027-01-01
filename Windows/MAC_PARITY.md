@@ -208,3 +208,9 @@
 - **无状态视觉特效与静态变换分段化**：无关键帧的静态 `Transform` 与逐帧无状态视觉特效（`grade`、`hueSaturation`、`levels`、`mask`、`greenScreen`、`dropShadow`）现支持按 8 秒分段并行渲染与段级缓存复用，音频 EQ/淡化/防抖/关键帧/转场保持不可拆以保证时序正确性。
 - **零延迟直放扩展（`preview::DirectPlan` + [Main.qml](UI/Main.qml)）**：单段裁剪片段（`in ≥ 0`）、衰减音量（`≤ 0 dB`）与静音轨道均保持原片 0ms 直放（由播放器偏移源时间并实时控制 `AudioOutput` 音量与静音）。
 - **快速缩放、帧拷贝去重与实时交互层（[Media.cpp](App/Media.cpp) / [FrameView.h](App/FrameView.h) / [CanvasTools.qml](UI/CanvasTools.qml)）**：预览缩放启用 `fast_bilinear`（导出保持完整质量）；`FrameView` 跳过同时间戳重复 `toImage()`；拖动遮罩手柄实时渲染 60fps 遮罩外暗化区，GPU RHI 下按需启用 `MultiEffect` 实时基础调色近似（软件后端自动跳过且零警告）。
+
+## 多工程后台编辑 · Phase 4
+
+- 对照 Mac 的 `MCPWorkspace.swift`、`ProjectAgents.swift`、`ProjectAgentsView.swift` 和 `TabStrip.swift`。Windows 增加六个工程工具、按工程隔离的写入权限与历史、后台取帧与任务、标签页活动、Project Agents 面板、独立停止与恢复、关闭确认。操作说明见[多工程后台编辑](../docs/MCP-Workspace.md)。
+- `mac_reference` 同步面板宽度和 Agent 颜色。`mcp_reference` 核对 56 个同名工具与 15 个 Windows 编辑器工具。`workspace` 使用三个独立 stdio 进程和临时工程，检查并发编辑、切换标签页、误写拦截、撤销、保存、同名导出、单独取消、关闭与断连。
+- 已在 macOS 上运行 Qt 测试并交叉编译 Windows x64。Windows 11 实机仍需核对字体、缩放、真实客户端连接和长时间并发任务。Magic 私有草稿仍按原流程单独审核。

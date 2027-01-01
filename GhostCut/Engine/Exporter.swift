@@ -454,8 +454,13 @@ final class ExportJob {
     init(built: BuiltTimeline, settings: ExportSettings, size: CGSize, fps: Double, url: URL, gainDB: Double = 0, limitDB: Double? = nil) throws {
         self.url = url
         duration = built.duration
-        try? FileManager.default.removeItem(at: url)
         let wav = settings.format == .wav
+        let tracks = built.composition.tracks(withMediaType: .video)
+        // AVAssetReaderVideoCompositionOutput raises an Objective-C exception for an empty array.
+        guard wav || !tracks.isEmpty else {
+            throw NSError(domain: "GhostCut", code: 2, userInfo: [NSLocalizedDescriptionKey: "No video track available for export."])
+        }
+        try? FileManager.default.removeItem(at: url)
         reader = try AVAssetReader(asset: built.composition)
         writer = try AVAssetWriter(outputURL: url, fileType: wav ? .wav : .mp4)
         writer.shouldOptimizeForNetworkUse = true
@@ -464,7 +469,7 @@ final class ExportJob {
             // An HDR project: 10-bit HEVC in HLG, Rec.2020 (H.264 can't carry HDR), as an iPhone records it.
             hdr = built.videoComposition.colorTransferFunction == AVVideoTransferFunction_ITU_R_2100_HLG
             let output = AVAssetReaderVideoCompositionOutput(
-                videoTracks: built.composition.tracks(withMediaType: .video),
+                videoTracks: tracks,
                 videoSettings: [kCVPixelBufferPixelFormatTypeKey as String:
                                     hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA])
             output.videoComposition = built.videoComposition

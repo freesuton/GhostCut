@@ -24,14 +24,14 @@ QString safeBase(QString base) {
         throw QString("Use a file name without a directory or reserved characters.");
     return base;
 }
-QString nextPath(QString dir,QString base,QString suffix) {
+QString nextPath(QString dir,QString base,QString suffix,const QSet<QString>& reserved={}) {
     for (int i=1;i<10000;++i) {
         auto path=QDir(dir).filePath(base+(i==1?QString():" "+QString::number(i))+"."+suffix);
-        if (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) return path;
+        if (!reserved.contains(path.toCaseFolded()) && !QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) return path;
     }
     throw QString("Choose another file name.");
 }
-QString projectPath(Workspace* w) {return w->tabs().value(w->active()).toMap()["path"].toString();}
+QString projectPath(Workspace* w,Editor* e) {return w->tabs().value(w->indexOf(e)).toMap()["path"].toString();}
 bool validWeb(const QUrl& url) {
     return url.isValid() && url.scheme()=="https" && !url.host().isEmpty() && url.userInfo().isEmpty()
         && url.port(443)==443 && !url.hasFragment();
@@ -39,17 +39,40 @@ bool validWeb(const QUrl& url) {
 }
 
 AgentTask::AgentTask(AgentHub* h,QLocalSocket* s,QJsonValue key,QString tool,Obj arguments)
-    :QObject(s),hub(h),socket(s),editor(h->workspace->editor()),id(key),name(tool),args(arguments),
-      epoch(h->tabEpoch),revision(h->revision) {
+    :QObject(s),hub(h),socket(s),editor(h->target(h->sessions[s])),id(key),name(tool),args(arguments),
+      revision(editor->documentRevision) {
     connect(&timer,&QTimer::timeout,this,&AgentTask::tick);
 }
-AgentTask::~AgentTask() {*stop=true;}
+AgentTask::~AgentTask() {*stop=true;releaseFrame();}
+void AgentTask::releaseFrame() {
+    if (readingFrame && editor && --editor->frameReaders==0 && editor->suspended) editor->rebuild();
+    readingFrame=false;
+}
+void AgentTask::cancel() {
+    if (*stop) return;
+    if (editor && step==Speech) editor->cancelSpeech();
+    if (editor && step==Import) {
+        // Keep the in-flight probe at the head until its finished signal dequeues it.
+        auto& queue=editor->pending;
+        for (int i=int(queue.size())-1;i>0;--i) if (editor->agentImports.remove(queue.at(i))) {
+            editor->importBins.remove(queue.at(i));
+            queue.removeAt(i);
+        }
+        if (!queue.empty() && editor->agentImports.contains(queue.head())) editor->probeJob.kill();
+    }
+    finish({},"Agent edits stopped for this project.");
+    if (reply) reply->abort();
+}
 bool AgentTask::handles(QString name) {
     static const QSet<QString> tools{"import_media","download_media","get_frame","look_at_media",
         "analyze_media","auto_edit","search_media","set_captions","export","get_transcript"};
     return tools.contains(name);
 }
 void AgentTask::start() {
+    if (name=="get_frame") {
+        readingFrame=true;
+        if (++editor->frameReaders==1 && editor->suspended) editor->rebuild();
+    }
     elapsed.start();
     timer.start(50);
     QTimer::singleShot(0,this,&AgentTask::tick);
@@ -57,6 +80,7 @@ void AgentTask::start() {
 void AgentTask::finish(QJsonValue value,QString error,Arr content) {
     if (stop->exchange(true)) return;
     timer.stop();
+    releaseFrame();
     if (hub->approval==this) {
         hub->approval=nullptr;
         emit hub->downloadClosed();
@@ -67,7 +91,7 @@ void AgentTask::finish(QJsonValue value,QString error,Arr content) {
             content.append(Obj{{"type","text"},{"text",error.isEmpty()?QString::fromUtf8(doc.toJson(QJsonDocument::Compact)):error}});
         }
         Obj response{{"jsonrpc","2.0"},{"id",id},{"result",Obj{{"isError",!error.isEmpty()},{"content",content}}}};
-        hub->sessions[socket].pending=false;
+        hub->finishCall(hub->sessions[socket],error.isEmpty());
         socket->write(QJsonDocument(response).toJson(QJsonDocument::Compact)+"\n");
     }
     deleteLater();
@@ -75,9 +99,9 @@ void AgentTask::finish(QJsonValue value,QString error,Arr content) {
 void AgentTask::tick() {
     if (*stop) return;
     try {
-        if (!hub->sessions.contains(socket) || !editor || epoch!=hub->tabEpoch || editor!=hub->workspace->editor())
+        if (!hub->sessions.contains(socket) || !editor || hub->workspace->document(hub->sessions[socket].target)!=editor)
             throw QString("Project changed. Call get_project again.");
-        if (step!=Import && step!=Export && revision!=hub->revision)
+        if (step!=Import && step!=Export && revision!=editor->documentRevision)
             throw QString("Project changed during the request. Refresh get_project.");
         if (elapsed.elapsed()>300000) throw QString("The request timed out. Check the editor before retrying.");
         run();
@@ -123,7 +147,7 @@ void AgentTask::run() {
         if (!e.duration()) throw QString("Timeline empty.");
         if (e.preparing()) {step=Preview;return;}
         if (e.preview().isEmpty()) throw QString("Timeline preview unavailable.");
-        int frame=qBound(0,qRound(args["time"].toDouble(hub->playhead/e.fps())*e.fps()),e.duration()-1);
+        int frame=qBound(0,qRound(args["time"].toDouble(hub->frameFor(editor)/e.fps())*e.fps()),e.duration()-1);
         args["time"]=frame/e.fps();
         Asset a;a.path=e.preview().toLocalFile();a.video=true;
         launch({{0,a}});return;
@@ -159,7 +183,7 @@ void AgentTask::run() {
                 recipe.grade(c);
             }
             if (next==state) throw QString("No matching clips or frame changes.");
-            commit(std::move(next),hub->playhead,1);
+            commit(std::move(next),hub->frameFor(editor),1);
             finish(hub->execute(hub->sessions[socket],"get_project",{}));
             return;
         }
@@ -195,8 +219,8 @@ void AgentTask::commit(gc::State next,int at,int track) {
     if (!e.timeline.commit(std::move(next))) throw QString("Invalid timeline. No changes applied.");
     e.edit();
     auto& s=hub->sessions[socket];
-    if (changesSelection) s.selection=e.timeline.state().selected;
-    s.seen=hub->revision;s.undos=qMin(100,s.undos+1);s.redos=0;
+    if (changesSelection) s.doc().selection=e.timeline.state().selected;
+    s.doc().seen=editor->documentRevision;s.doc().undos=qMin(100,s.doc().undos+1);s.doc().redos=0;
     hub->point(s,at,track);
 }
 void AgentTask::importFiles() {
@@ -248,11 +272,16 @@ void AgentTask::beginExport() {
     if (range && e.rangeIn()<0 && e.rangeOut()<0) throw QString("Set the playback range first.");
     if (wav && std::none_of(e.timeline.state().clips.begin(),e.timeline.state().clips.end(),[](auto& c){return c.track<0;}))
         throw QString("No sound on the timeline.");
-    auto path=projectPath(hub->workspace);
+    auto path=projectPath(hub->workspace,editor);
     auto dir=path.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::MoviesLocation):QFileInfo(path).absolutePath();
     if (dir.isEmpty() || !QDir().mkpath(dir)) throw QString("Cannot create the export folder.");
     auto base=safeBase(args["name"].toString(path.isEmpty()?"Untitled":QFileInfo(path).completeBaseName()));
-    auto file=nextPath(dir,base,wav?"wav":"mp4");
+    QSet<QString> reserved;
+    for (const auto& tab:hub->workspace->tabs()) {
+        auto* other=hub->workspace->document(tab.toMap()["project_id"].toString());
+        if (other && other->exporting()) reserved.insert(other->exportInfo["file"].toString().toCaseFolded());
+    }
+    auto file=nextPath(dir,base,wav?"wav":"mp4",reserved);
     QVariantMap options{{"format",wav?"wav":"mp4"},{"height",args["height"].toInt()},{"shape",args["shape"].toString()},
         {"audio",args["include_audio"].toBool(true)},{"codec",args["codec"]=="hevc"?"HEVC":"H264"},
         {"hardware",args["hardware"].toBool()},{"quality",args["quality"]=="web"?"Web":"High"},{"x",args["reframe_x"].toDouble(.5)},{"y",args["reframe_y"].toDouble(.5)}};
@@ -262,6 +291,12 @@ void AgentTask::beginExport() {
     e.exportTo(QUrl::fromLocalFile(file),range,options);
     disconnect(connection);
     if (!e.exporting()) throw error.isEmpty()?QString("Could not start export. Check the timeline and destination."):error;
+    auto& activity=hub->activity[e.documentId];
+    activity.exportFile=file;
+    activity.exportSerial=e.exportSerial;
+    activity.exportAgent=hub->sessions[socket].name;
+    hub->activityTimer.start();
+    emit hub->changed();
     output={{"file",file},{"status","started"}};
     if (args["wait"].toBool()) step=Export;
     else finish(output);
@@ -295,7 +330,7 @@ void AgentTask::download() {
         if (declined) throw QString("Download declined.");
         if (!approved) return;
         hub->approval=nullptr;emit hub->downloadClosed();
-        auto project=projectPath(hub->workspace);
+        auto project=projectPath(hub->workspace,editor);
         auto dir=(project.isEmpty()?hub->folder:QFileInfo(project).absolutePath())+"/Downloaded Music";
         if (!QDir().mkpath(dir)) throw QString("Music folder unavailable.");
         temp=new QTemporaryFile(dir+"/.audio-XXXXXX",this);
@@ -488,7 +523,7 @@ void AgentTask::assemble(const QMap<int,Obj>& results) {
     const auto rhythm=results.value(song);
     const double beat=rhythm["beat_length"].toDouble(),phase=rhythm["first_beat"].toDouble();
     int pos=0;
-    QString title=recipe.title.isEmpty()?QFileInfo(projectPath(hub->workspace)).completeBaseName():recipe.title;
+    QString title=recipe.title.isEmpty()?QFileInfo(projectPath(hub->workspace,editor)).completeBaseName():recipe.title;
     auto add=[&](int index,int start,int length,int offset,bool video,bool audio) {
         auto next=draft.placement(index,video,audio,length,start,1,-1);
         if (next.clips.size()!=draft.state().clips.size()+video+audio) throw QString("Cannot assemble clips.");

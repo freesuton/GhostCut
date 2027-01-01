@@ -11,8 +11,26 @@ struct AgentConnectTest {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("GhostCut test's " + UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
+        if AgentConnect.isDev && fm.isExecutableFile(atPath: "/Applications/GhostCut Dev.app/Contents/MacOS/GhostCut") {
+            precondition(AgentConnect.launcherScript().contains("app='/Applications/GhostCut Dev.app/Contents/MacOS/GhostCut'"))
+        }
         let connect = AgentConnect()
         connect.home = home
+        let otherName = AgentConnect.isDev ? "ghostcut" : "ghostcut-dev"
+        let originalConfig = "[mcp_servers.\(otherName)]\ncommand = \"keep\"\n[mcp_servers.\(otherName).env]\nMODE = \"keep\"\n"
+        try fm.createDirectory(at: connect.codexHome, withIntermediateDirectories: true)
+        let config = connect.codexHome.appendingPathComponent("config.toml")
+        try originalConfig.write(to: config, atomically: true, encoding: .utf8)
+        precondition(!connect.codexConnected)
+        try connect.connectCodex()
+        let installed = try String(contentsOf: config, encoding: .utf8)
+        precondition(connect.codexConnected && installed.contains(originalConfig))
+        let expected = AgentConnect.isDev ? "GhostCut Dev/Agents/" : "GhostCut/Agents/"
+        precondition(installed.contains(expected))
+        try connect.disconnectCodex()
+        let restoredConfig = try String(contentsOf: config, encoding: .utf8)
+        precondition(!connect.codexConnected && restoredConfig == originalConfig)
+        print("PASS Codex", AgentConnect.serverName)
         let json = #"{"other":123,"mcpServers":{"keep":{"command":"keep"}}}"#
         let yaml = "# preserved\n- id: other\n  disabled: true\n"
         for app in [AgentApp.gemini, .antigravity, .deepseek] {
@@ -29,12 +47,12 @@ struct AgentConnectTest {
             try setup.update(connect: true)
             let second = try Data(contentsOf: file)
             precondition(first == second && setup.configured)
-            let dev = ExternalMCPSetup(file: file, server: "ghostcut-dev", launcher: home.appendingPathComponent("dev"), harness: setup.harness)
-            try dev.update(connect: true)
-            precondition(setup.configured && dev.configured)
+            let other = ExternalMCPSetup(file: file, server: otherName, launcher: home.appendingPathComponent("dev"), harness: setup.harness)
+            try other.update(connect: true)
+            precondition(setup.configured && other.configured)
             try setup.update(connect: false)
-            precondition(!setup.configured && dev.configured)
-            try dev.update(connect: false)
+            precondition(!setup.configured && other.configured)
+            try other.update(connect: false)
             let after = try String(contentsOf: file, encoding: .utf8)
             if setup.harness {
                 precondition(after == original)
@@ -43,8 +61,8 @@ struct AgentConnectTest {
                 let expected = try JSONSerialization.jsonObject(with: Data(original.utf8)) as! NSDictionary
                 precondition(restored == expected)
             }
-            let conflicts = setup.harness ? ["not a list", "- id: mcp-server-ghostcut\n  disabled: true"] :
-                ["not json", #"{"mcpServers":{"ghostcut":{"command":"custom"}}}"#, #"{"mcpServers":[]}"#]
+            let conflicts = setup.harness ? ["not a list", "- id: mcp-server-\(AgentConnect.serverName)\n  disabled: true"] :
+                ["not json", #"{"mcpServers":{"\#(AgentConnect.serverName)":{"command":"custom"}}}"#, #"{"mcpServers":[]}"#]
             for conflict in conflicts {
                 try conflict.write(to: file, atomically: true, encoding: .utf8)
                 do { try setup.update(connect: true); fatalError("Overwrote user settings") } catch {}

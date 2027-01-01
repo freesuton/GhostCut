@@ -533,7 +533,7 @@ void Magic::stop() {
     if (draft && routed && phase!="destroying") {
         auto h=live->agents();
         h->draftRoute.clear();h->routedClient.clear();
-        for (auto& s:h->sessions) if (s.key==key) {s.seen=-1;s.undos=s.redos=0;}
+        for (auto& s:h->sessions) if (s.key==key) {s.contexts.clear();}
     }
     draft.reset();temp.reset();routed=false;handoffText.clear();
 }

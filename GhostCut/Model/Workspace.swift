@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import Combine
 
-/// The projects open in the window, one to a tab. Only the tab in front plays, rebuilds and talks to the
-/// AI apps; the others are paused with their player let go, so a tab behind costs next to nothing.
+/// The projects open in the window, one to a tab. Only the tab in front plays and rebuilds.
+/// MCP may edit other tabs without bringing their players or windows forward.
 @MainActor
 final class Workspace: ObservableObject {
     static let shared = Workspace()
@@ -48,6 +48,7 @@ final class Workspace: ObservableObject {
     func select(_ model: EditorModel) {
         guard model !== active, tabs.contains(where: { $0 === model }), !locked else { return }
         if NSApp.keyWindow?.firstResponder is NSText { NSApp.keyWindow?.makeFirstResponder(nil) }
+        AgentPresence.shared.dismissAll()
         active.suspend()
         active = model
         model.resume()
@@ -75,16 +76,48 @@ final class Workspace: ObservableObject {
         select(model)
     }
 
+    /// Match the file even if an agent used an alias path to an existing tab.
+    private func tab(for url: URL) -> EditorModel? {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let identifier = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        return tabs.first { tab in
+            guard let open = tab.openPath else { return false }
+            let other = URL(fileURLWithPath: open).standardizedFileURL.resolvingSymlinksInPath()
+            if other.path == path { return true }
+            guard let identifier, let otherID = try? other.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
+            return identifier.isEqual(otherID)
+        }
+    }
+
+    func openInBackground(_ path: String) throws -> EditorModel {
+        let full = (path as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: full).standardizedFileURL.resolvingSymlinksInPath()
+        guard full.hasPrefix("/"), EditorModel.isProjectFile(url),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            throw MCPToolError("Expected an existing .ghostcut, .room or .cutplay file at an absolute path.")
+        }
+        if let existing = tab(for: url) { return existing }
+        let model = EditorModel(slot: UUID().uuidString, background: true)
+        model.open(url: url)
+        guard model.fileURL != nil else {
+            model.forgetSlot()
+            throw MCPToolError(model.importError ?? "Could not open this project.")
+        }
+        tabs.append(model)
+        remember()
+        return model
+    }
+
     /// Opens a project: in front if it's already open, else in the tab in front when that's empty, else in a new tab.
     func open(_ url: URL) {
         let path = url.standardizedFileURL.path
-        if let open = tabs.first(where: { $0.openPath == path }) { select(open); return }
+        if let open = tab(for: url) { select(open); return }
         guard FileManager.default.fileExists(atPath: path) else {
             active.importError = "“\(url.lastPathComponent)” can't be found. It may have been moved or deleted."
             return
         }
         guard !locked else { return }
-        if !active.isBlank { newTab() }
+        if !active.isBlank || MCPWorkspace.shared.reserved(active) { newTab() }
         active.open(url: url)
     }
 
@@ -107,6 +140,7 @@ final class Workspace: ObservableObject {
     /// Closes a tab, asking first about unsaved work as closing the project would. The last tab stays, with its
     /// project closed and an empty Untitled one in its place.
     func close(_ model: EditorModel) {
+        guard MCPWorkspace.shared.confirmClose(model) else { return }
         if tabs.count == 1 {
             guard !locked else { return }
             model.closeProject()

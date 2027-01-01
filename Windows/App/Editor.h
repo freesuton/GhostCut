@@ -168,6 +168,7 @@ signals:
     void matchOffered();
     void modified();
     void analysisChanged();
+    void agentAnalysisFinished(QString name,QString tool,QString state);
     void rangeChangedForStabilization(int count,bool outside);
     void problem(QString reason);
     void changed();
@@ -178,12 +179,16 @@ signals:
     void imported(int index);
 private:
     friend class Workspace;
+    QString documentId,agentInitiator;
+    qint64 documentRevision=0;
+    int frameReaders=0;
     friend class AgentHub;
     friend class Magic;
     friend class AgentTask;
     agentmedia::Cancel sceneJob;
     void indexScene(int index);
     QSet<QString> agentImports;
+    quint64 exportSerial=0;
     QJsonObject exportInfo;
     QJsonArray exportHistory;
     int exportFrames=0;

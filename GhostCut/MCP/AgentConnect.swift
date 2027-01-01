@@ -84,6 +84,9 @@ final class AgentConnect: ObservableObject {
     static let chatgptBundleIDs = ["com.openai.codex", "com.openai.chat"]
     static let ghostCutBundleID = Bundle.main.bundleIdentifier ?? "com.freesuton.GhostCut"
 
+    static let isDev = ghostCutBundleID.hasSuffix(".Dev")
+    static let serverName = isDev ? "ghostcut-dev" : "ghostcut"
+
     static let geminiID = "com.google.GeminiMacOS"
     static let antigravityIDs = ["com.google.antigravity", "com.google.antigravity-ide"]
     static let deepseekID = "com.deepseek.dsh"
@@ -156,7 +159,7 @@ final class AgentConnect: ObservableObject {
                     // Installed already (and only turned off here): nothing more to do.
                     if !claudeExtensionInstalled { try connectClaude() }
                 case .chatgpt: try connectCodex()
-                case .claudeCode: try await runClaudeCLI(["mcp", "add", "--scope", "user", "--transport", "http", "ghostcut", MCPServer.endpoint])
+                case .claudeCode: try await runClaudeCLI(["mcp", "add", "--scope", "user", "--transport", "http", Self.serverName, MCPServer.endpoint])
                 case .gemini, .antigravity, .deepseek:
                     try setExternal(app, connected: true)
                 }
@@ -181,7 +184,7 @@ final class AgentConnect: ObservableObject {
                     // Claude keeps its own list of extensions; GhostCut stops answering this one.
                     claudeAppOff = true
                 case .chatgpt: try disconnectCodex()
-                case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", "ghostcut"])
+                case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", Self.serverName])
                 case .gemini, .antigravity, .deepseek:
                     try setExternal(app, connected: false)
                 }
@@ -228,13 +231,18 @@ final class AgentConnect: ObservableObject {
     // MARK: The program each app starts
 
     private var supportFolder: URL {
-        home.appendingPathComponent("Library/Application Support/GhostCut/Agents", isDirectory: true)
+        let folder = Self.isDev ? "GhostCut Dev" : "GhostCut"
+        return home.appendingPathComponent("Library/Application Support/\(folder)/Agents", isDirectory: true)
     }
 
     /// A small script that starts GhostCut's connection program, finding GhostCut even if it has moved.
     /// `from` tells GhostCut which app is calling (so a disconnected one can be turned away).
     static func launcherScript(from: String = "") -> String {
-        let binary = Bundle.main.executableURL?.path ?? "/Applications/GhostCut.app/Contents/MacOS/GhostCut"
+        let fallback = isDev ? "/Applications/GhostCut Dev.app" : "/Applications/GhostCut.app"
+        let installed = fallback + "/Contents/MacOS/GhostCut"
+        // A staging build may be rebuilt while a stdio client still has its binary mapped.
+        let binary = isDev && FileManager.default.isExecutableFile(atPath: installed)
+            ? installed : (Bundle.main.executableURL?.path ?? installed)
         return """
         #!/bin/sh
         # Starts GhostCut's connection for AI apps (Claude, ChatGPT's Codex).
@@ -243,7 +251,7 @@ final class AgentConnect: ObservableObject {
           found=$(/usr/bin/mdfind 'kMDItemCFBundleIdentifier == "\(ghostCutBundleID)"' | /usr/bin/head -n 1)
           [ -n "$found" ] && app="$found/Contents/MacOS/GhostCut"
         fi
-        [ -x "$app" ] || app="/Applications/GhostCut.app/Contents/MacOS/GhostCut"
+        [ -x "$app" ] || app="\(fallback)/Contents/MacOS/GhostCut"
         exec "$app" --mcp\(from.isEmpty ? "" : " --from \(from)")
 
         """
@@ -278,7 +286,7 @@ final class AgentConnect: ObservableObject {
         for item in (try? fm.contentsOfDirectory(at: extensions, includingPropertiesForKeys: nil)) ?? [] {
             if let data = try? Data(contentsOf: item.appendingPathComponent("manifest.json")),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               json["name"] as? String == "ghostcut" {
+               json["name"] as? String == Self.serverName {
                 launchers.append((item.appendingPathComponent("server/ghostcut-mcp"), "claude-app"))
             }
         }
@@ -307,7 +315,7 @@ final class AgentConnect: ObservableObject {
         case .deepseek: file = home.appendingPathComponent(".dsh/profiles/desktop/cordis.patch.yml")
         default: preconditionFailure("Not a stdio profile")
         }
-        let name = Self.ghostCutBundleID.hasSuffix(".Dev") ? "ghostcut-dev" : "ghostcut"
+        let name = Self.serverName
         let launcher = supportFolder.appendingPathComponent(app.rawValue + "/ghostcut-mcp")
         return ExternalMCPSetup(file: file, server: name, launcher: launcher, harness: app == .deepseek)
     }
@@ -353,13 +361,13 @@ final class AgentConnect: ObservableObject {
             let manifest = item.appendingPathComponent("manifest.json")
             if let data = try? Data(contentsOf: manifest),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               json["name"] as? String == "ghostcut" { return true }
+               json["name"] as? String == Self.serverName { return true }
         }
         // Set up by hand in Claude's settings file.
         let config = claudeSupport.appendingPathComponent("claude_desktop_config.json")
         if let data = try? Data(contentsOf: config),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           (json["mcpServers"] as? [String: Any])?["ghostcut"] != nil { return true }
+           (json["mcpServers"] as? [String: Any])?[Self.serverName] != nil { return true }
         return false
     }
 
@@ -385,8 +393,8 @@ final class AgentConnect: ObservableObject {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
-            "name": "ghostcut",
-            "display_name": "GhostCut",
+            "name": Self.serverName,
+            "display_name": Self.isDev ? "GhostCut Dev" : "GhostCut",
             "version": Self.semver(version),
             "description": "Edit your videos in GhostCut: cut, trim, arrange, grade, add titles and music.",
             "long_description": "Lets Claude edit in GhostCut, the video editor on your Mac. Claude gets its own cursor in GhostCut, so you can watch every edit, and each one can be undone. GhostCut opens by itself when Claude needs it.",
@@ -449,7 +457,7 @@ final class AgentConnect: ObservableObject {
 
     var codexHome: URL { home.appendingPathComponent(".codex", isDirectory: true) }
     private var codexConfig: URL { codexHome.appendingPathComponent("config.toml") }
-    private static let codexHeader = "[mcp_servers.ghostcut]"
+    private static let codexHeader = "[mcp_servers.\(serverName)]"
 
     var codexConnected: Bool {
         guard let text = try? String(contentsOf: codexConfig, encoding: .utf8) else { return false }
@@ -464,7 +472,7 @@ final class AgentConnect: ObservableObject {
         for line in text.components(separatedBy: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("[") {
-                skipping = t == codexHeader || t.hasPrefix("[mcp_servers.ghostcut.")
+                skipping = t == codexHeader || t.hasPrefix("[mcp_servers.\(serverName).")
             }
             if !skipping { out.append(line) }
         }
@@ -511,7 +519,7 @@ final class AgentConnect: ObservableObject {
         let file = home.appendingPathComponent(".claude.json")
         guard let data = try? Data(contentsOf: file),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return (json["mcpServers"] as? [String: Any])?["ghostcut"] != nil
+        return (json["mcpServers"] as? [String: Any])?[Self.serverName] != nil
     }
 
     /// The `codex` program: the one the ChatGPT app ships, or one installed on its own.

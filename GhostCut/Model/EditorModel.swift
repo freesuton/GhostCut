@@ -318,6 +318,26 @@ final class EditorModel: ObservableObject {
     /// Which tab this is, for what it keeps between launches (its recovery copy, what it reopens).
     /// The first tab's is empty, so a project from before tabs reopens in it.
     let slot: String
+    // A new document in a reused tab must never inherit its predecessor's agent.
+    private(set) var agents = ProjectAgents()
+    private(set) var mcpID = UUID().uuidString {
+        didSet { agents = ProjectAgents() }
+    }
+    private var restoringSlot = false
+    private var projectLoad: Task<Void, Never>?
+    var loadingProject: Bool { needsRestore || projectLoad != nil }
+    var hasLiveEdit: Bool { liveSnapshot != nil }
+
+    func waitForProjectMedia() async { await projectLoad?.value }
+
+    func restoreForAgent() throws {
+        let expected = openPath
+        restoreIfNeeded()
+        if expected != nil && fileURL == nil {
+            mcpID = UUID().uuidString
+            throw MCPToolError("Could not restore this project. Reopen the file.")
+        }
+    }
     /// A tab that isn't in front: it doesn't play or rebuild, and holds no decoded frames.
     private(set) var isBackground: Bool
     /// What it had open last time is still to be reopened (a tab not looked at since launch waits until it is).
@@ -375,6 +395,7 @@ final class EditorModel: ObservableObject {
         Task {
             await BaseVideo.load()
             self.setNeedsRebuild()
+            guard !background else { return }
             // `--open <project.ghostcut>` loads a project at launch.
             let args = CommandLine.arguments
             if let i = args.firstIndex(of: "--open"), args.count > i + 1 {
@@ -821,6 +842,7 @@ final class EditorModel: ObservableObject {
 
     /// The tab is closed for good: what it kept for next time goes.
     func forgetSlot() {
+        projectLoad?.cancel()
         stabilizationJob.cancel()
         try? FileManager.default.removeItem(at: recoveryURL)
         UserDefaults.standard.removeObject(forKey: slotKey("lastSession"))
@@ -975,6 +997,8 @@ final class EditorModel: ObservableObject {
     func restoreIfNeeded() {
         guard needsRestore else { return }
         needsRestore = false
+        restoringSlot = true
+        defer { restoringSlot = false }
         restoreLastSession()
     }
 
@@ -1242,7 +1266,14 @@ final class EditorModel: ObservableObject {
     }
 
     func setNeedsRebuild() {
-        if isBackground { rebuildOnWake = true; return }
+        if isBackground {
+            rebuildOnWake = true
+            // PlaybackEngine normally starts these jobs. A background tab has no player.
+            if projectLoad == nil {
+                media.separation.update(project.clips.filter { $0.kind == .audio }, in: project, media: media)
+            }
+            return
+        }
         guard !rebuildPending, !rebuildSuspended else { return }
         rebuildPending = true
         let wait = max(0, 0.03 - (CACurrentMediaTime() - lastRebuild))
@@ -1743,14 +1774,19 @@ final class EditorModel: ObservableObject {
     /// `offerMatch` asks about matching the sequence to the first video; off for imports by an agent.
     /// A folder brings in everything in it (and in the folders inside it) and stays linked to it: the Media
     /// panel shows it as a folder, and files added to it later come in too.
-    func importFiles(_ urls: [URL], offerMatch offer: Bool = true, intoBin targetBin: UUID? = nil, then completion: (([MediaAsset]) -> Void)? = nil) {
+    func importFiles(_ urls: [URL], offerMatch offer: Bool = true, intoBin targetBin: UUID? = nil, agent: ProjectAgents? = nil, then completion: (([MediaAsset]) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
         importCount += 1
         Task {
+            @MainActor func cancelled() -> Bool {
+                guard let agent else { return false }
+                return agent !== self.agents || agent.stopped
+            }
             var files: [String] = []
             var linked: [MediaFolder] = []
             var opened: String?
             for url in urls {
+                if cancelled() { break }
                 let path = url.standardizedFileURL.path
                 let isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true
                 if MediaFolder.isFolder(path), !isPackage {
@@ -1773,6 +1809,7 @@ final class EditorModel: ObservableObject {
             var failed: [String] = []
             for path in files {
                 defer { importCount -= 1 }
+                if cancelled() { continue }
                 if let existing = project.assets.first(where: { $0.path == path }) {
                     imported.append(existing)
                     continue
@@ -1781,6 +1818,7 @@ final class EditorModel: ObservableObject {
                 pendingImports.insert(path)
                 defer { pendingImports.remove(path) }
                 if var asset = await media.importFile(URL(fileURLWithPath: path)) {
+                    if cancelled() { continue }
                     asset.bookmark = Bookmark.make(path)
                     if let resolvedBin, linked.isEmpty, project.linkedFolder(holding: path) == nil {
                         asset.binID = resolvedBin
@@ -3510,10 +3548,12 @@ final class EditorModel: ObservableObject {
         Workspace.shared.open(url)
     }
 
-    func save() {
-        guard let url = fileURL else { return saveAs() }
-        write(to: url)
+    @discardableResult
+    func save() -> Bool {
+        guard let url = fileURL else { saveAs(); return !isDirty }
+        guard write(to: url) else { return false }
         noteRecent(url)
+        return true
     }
 
     func saveAs() {
@@ -3528,7 +3568,10 @@ final class EditorModel: ObservableObject {
     /// Self-tests: saves as Save As would, without its panel.
     func saveForTest(to url: URL) { write(to: url) }
 
-    private func write(to url: URL) {
+    @discardableResult
+    private func write(to url: URL) -> Bool {
+        // Drain older queued autosaves before explicitly saving a newer snapshot.
+        if autosaveInFlight { autosaveQueue.sync {} }
         commitLive()
         do {
             let encoder = JSONEncoder()
@@ -3541,15 +3584,21 @@ final class EditorModel: ObservableObject {
             if fileURL == nil || recoveryFor != nil { try? FileManager.default.removeItem(at: recoveryURL) }
             recoveryFor = nil
             lastRecovered = nil
+            if let previous = fileURL, previous != url { mcpID = UUID().uuidString }
             fileURL = url
             isDirty = false
             lastSession = url.path
+            return true
         } catch {
             importError = "Couldn't save to \(url.lastPathComponent)."
+            return false
         }
     }
 
     func load(_ p: Project, url: URL?, offerLocate: Bool = false) {
+        if !restoringSlot { mcpID = UUID().uuidString }
+        projectLoad?.cancel()
+        projectLoad = nil
         stabilizationPrompt = nil
         stabilizationJob.reset()
         // Something's open now: what was open last time isn't reopened over it.
@@ -3583,14 +3632,22 @@ final class EditorModel: ObservableObject {
         }
         fitRows()
         setNeedsRebuild()
-        Task {
+        projectLoad = Task {
+            defer {
+                if !Task.isCancelled {
+                    self.projectLoad = nil
+                    self.setNeedsRebuild()
+                }
+            }
             let reconverted = await media.restore(p.assets)
+            guard !Task.isCancelled else { return }
             for i in self.project.assets.indices {
                 if let path = reconverted[self.project.assets[i].id] { self.project.assets[i].playablePath = path }
             }
             self.objectWillChange.send()
             self.setNeedsRebuild()
             await self.syncFolders()
+            guard !Task.isCancelled, !self.isBackground else { return }
             // Copies held for an unsaved project that's been left behind.
             if !CommandLine.arguments.contains("--selftest") { self.clearUnusedHeldMedia() }
             if offerLocate, !self.missingAssets.isEmpty { self.offerToLocateMissing() }

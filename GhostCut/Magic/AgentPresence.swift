@@ -46,6 +46,10 @@ final class AgentPresence {
         return p.at
     }
 
+    func dismissAll() {
+        for id in Array(parked.keys) { _ = take(id) }
+    }
+
     private func makeParked(_ name: String, color: NSColor, scale: CGFloat) -> Parked {
         let p = Parked(at: .zero, since: 0)
         p.cursor.contents = MagicShow.cursorImage(color, scale: scale)
