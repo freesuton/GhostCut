@@ -3,19 +3,20 @@
   <channel>
     <title>GhostCut</title>
     <item>
-      <title>Version 1.4.3</title>
-      <pubDate>Wed, 30 Dec 2026 09:16:57 +0000</pubDate>
-      <sparkle:version>38</sparkle:version>
-      <sparkle:shortVersionString>1.4.3</sparkle:shortVersionString>
+      <title>Version 1.4.4</title>
+      <pubDate>Fri, 01 Jan 2027 07:50:11 +0000</pubDate>
+      <sparkle:version>39</sparkle:version>
+      <sparkle:shortVersionString>1.4.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.3</link>
-      <changes><![CDATA[Incremental delta updates: download only changed bytes instead of the full DMG
-Smart audio track merging on insert: reuses conflict-free audio tracks and aligns with neighboring clips on the same video track
-Cross-track move auto-dodge: moving a video clip automatically sidesteps its linked audio off foreign-track collisions instead of pushing unrelated tracks]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.3/GhostCut.dmg" sparkle:edSignature="WmZbQg2Mke9cNKE86XsdaQoL4ANcZgmUYWFP0tI9QmT/sFXk1Qx4DmKABKJHRc5QD4fZlA9q/KTqDMseqk7YBQ==" length="169072609" type="application/octet-stream"/>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.4</link>
+      <changes><![CDATA[Multi-project MCP workspace targeting: AI clients can open, bind, and edit background project tabs concurrently with per-project isolation and undo
+Project Agents popover & tab status indicators: track active AI edits, see agent cursors on return, and independently Stop/Resume writes or cancel exports per project
+Dev and release MCP server separation (ghostcut-dev vs ghostcut) and reliability fixes across captions, stabilization, and audio separation]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.4/GhostCut.dmg" sparkle:edSignature="X0/zlukobjSADCNW3ilthGIeb95rDvk9oSbf0ur4GIjZ4N8PZ4nyJ7qH+f09hoNuiyTqGqksjJofrsJykECIAQ==" length="169231895" type="application/octet-stream"/>
       <sparkle:deltas>
-        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.3/GhostCut38-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="ykSSG7HTNwyjHY3c69Yzb/KglOaotR1dRQpKiHj/lmhQPtFrRL8wD1hV7ZMphXfYzDcbpRvUhU2KD3CgfK3dCg==" length="827834" type="application/octet-stream"/>
-        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.3/GhostCut38-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="rdSeXfCKkW5PP7F8Emuxpg06rTs2LVwXDpHk+SOwcDRQ1CNdfVwec4dGyN4z4qd57QgDRiRCx1LdwXWgnH+/CA==" length="933502" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut39-38.delta" sparkle:deltaFrom="38" sparkle:edSignature="7t+sFOIZ9OSRKPBdXYAGtmVprmeCuatN657MpsBYpLEm9w4Wz1x0Xsi4ZyUtbsno6FJogv47RZf60pSwX2kZDg==" length="1345258" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut39-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="/XyMGP0etyLr0GX0w6abYw6VTMd/MQ3WpGBFET8M7/BbMiSEzCnVAkMJ4ffuKbynMpiq6497ED/q/Fde4nM1BA==" length="1360534" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut39-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="s7TQ1GLpYNHHTPZVRFn07HhTYmcUgcCQaXLCkC7NKWwTYE2BHTqLkuNa/pe+TWfDGJ3vFr4iY+Gxp/XpUiceBQ==" length="1392998" type="application/octet-stream"/>
       </sparkle:deltas>
     </item>
   </channel>
