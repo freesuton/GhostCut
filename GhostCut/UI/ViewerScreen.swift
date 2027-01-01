@@ -8,6 +8,7 @@ enum ViewerScreen {
     private static var before: (frame: NSRect, transparentTitlebar: Bool, titleVisibility: NSWindow.TitleVisibility,
                                 fullSizeContent: Bool, presentation: NSApplication.PresentationOptions)?
     /// Black over the screen around the window: its rounded corners and the faint rim macOS draws at its edge.
+    static var active: Bool { before != nil }
     private static var cover: NSWindow?
     private static let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
 
@@ -60,6 +61,7 @@ enum ViewerScreen {
             frame.orderOut(nil)
         }
         before = nil
+        AppDelegate.shared?.windowLayout.viewerExited()
     }
 }
 

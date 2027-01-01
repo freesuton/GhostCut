@@ -1,5 +1,6 @@
 #pragma once
 #include "Editor.h"
+#include "WindowLayout.h"
 #include "AgentHub.h"
 #include "Magic.h"
 #include "Updates.h"
@@ -8,6 +9,7 @@
 
 class Workspace final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(WindowLayout* windowLayout MEMBER layout CONSTANT)
     Q_PROPERTY(Magic* magic READ magic CONSTANT)
     Q_PROPERTY(AgentHub* agents READ agents CONSTANT)
     Q_PROPERTY(Updates* updates READ updates CONSTANT)
@@ -100,6 +102,7 @@ private:
     Editor::Clipboard clipboard;
     QList<Tab> pages;
     Magic* controller=nullptr;
+    WindowLayout* layout=nullptr;
     AgentHub* hub=nullptr;
     Updates* updater=nullptr;
     Editor* current=nullptr;

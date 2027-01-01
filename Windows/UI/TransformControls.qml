@@ -6,7 +6,9 @@ ColumnLayout {
     id:panel
     required property var appRoot
     required property var clips
-    property bool expanded:false
+    property bool defaultExpanded:false
+    readonly property string foldKey:"transform"
+    property bool expanded:workspace.windowLayout.read(foldKey,defaultExpanded)
     readonly property var clip:clips[0]
     readonly property var tf:clip?.framing||{scale:1,x:0,y:0}
     readonly property bool changed:tf.scale!==1 || !!tf.x || !!tf.y || !!tf.zoom || !!tf.xMove || !!tf.yMove
@@ -17,7 +19,7 @@ ColumnLayout {
             objectName:"expandTransform";Layout.fillWidth:true
             text:(panel.expanded?"⌄  ":"›  ")+"TRANSFORM"
             color:uiTheme.textFaint;font.pixelSize:10;font.letterSpacing:1.4;font.bold:true
-            MouseArea {anchors.fill:parent;onClicked:panel.expanded=!panel.expanded}
+            MouseArea {anchors.fill:parent;onClicked:{panel.expanded=!panel.expanded;workspace.windowLayout.write(panel.foldKey,panel.expanded)}}
         }
         Rectangle {visible:panel.changed;width:5;height:5;radius:3;color:uiTheme.accent}
         Tool {

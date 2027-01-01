@@ -30,12 +30,14 @@ ColumnLayout {
         font.pixelSize:12;color:uiTheme.text;Layout.fillWidth:true
     }
     component Header:Text {
-        property bool expanded:true
+        property bool defaultExpanded:true
+        readonly property string foldKey:"type/"+title
+        property bool expanded:workspace.windowLayout.read(foldKey,defaultExpanded)
         property string title
         text:(expanded?"⌄  ":"›  ")+title.toUpperCase()
         color:uiTheme.textFaint;font.pixelSize:10;font.letterSpacing:1.4;font.bold:true
         Layout.fillWidth:true;Layout.topMargin:6
-        MouseArea {anchors.fill:parent;onClicked:parent.expanded=!parent.expanded}
+        MouseArea {anchors.fill:parent;onClicked:{parent.expanded=!parent.expanded;workspace.windowLayout.write(parent.foldKey,parent.expanded)}}
     }
     component Segments:RowLayout {
         id:segments
@@ -220,13 +222,13 @@ ColumnLayout {
             ink:panel.colorOf(panel.style.outlineColor,"black");on:!!panel.style.outline
         }
     }
-    Header {id:edge;visible:!panel.captions;title:"Outline";expanded:false}
+    Header {id:edge;visible:!panel.captions;title:"Outline";defaultExpanded:false}
     ColumnLayout {
         Layout.fillWidth:true;visible:edge.visible && edge.expanded
         Swatch {label:"Color";field:"outline.color";ink:panel.colorOf(panel.style.outline?.color,"black");option:"outline.on";on:!!panel.style.outline?.on}
         ValueRow {label:"Width";amount:panel.style.outline?.width??6;low:0;high:40;onChange:v=>panel.set("outline.width",v)}
     }
-    Header {id:shade;title:"Shadow";expanded:false}
+    Header {id:shade;title:"Shadow";defaultExpanded:false}
     ColumnLayout {
         Layout.fillWidth:true;visible:shade.expanded
         Swatch {label:"Color";field:"shadow.color";ink:panel.colorOf(panel.style.shadow?.color,"black");option:"shadow.on";on:!!panel.style.shadow?.on}
@@ -235,7 +237,7 @@ ColumnLayout {
         ValueRow {label:"Distance";amount:panel.style.shadow?.distance??5;low:0;high:100;onChange:v=>panel.set("shadow.distance",v)}
         ValueRow {label:"Angle";amount:panel.style.shadow?.angle??180;low:0;high:360;onChange:v=>panel.set("shadow.angle",v)}
     }
-    Header {id:position;title:"Transform";expanded:false}
+    Header {id:position;title:"Transform";defaultExpanded:false}
     ColumnLayout {
         Layout.fillWidth:true;visible:position.expanded
         ValueRow {label:"X";amount:(panel.style.x??panel.defaultX)*100;low:0;high:100;suffix:"%";onChange:v=>panel.set("x",v/100)}

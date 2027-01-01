@@ -11,7 +11,7 @@ ApplicationWindow {
     id: root
     title: (tab.name||"Untitled")+" — GhostCut"
     readonly property var uiTheme:Mac.palettes[workspace.theme==="auto"?(Qt.styleHints.colorScheme===Qt.Light?"light":"dark"):workspace.theme]||Mac.palettes.dark
-    visible: true
+    visible: false
     width: 1380; height: 860
     minimumWidth: 1024; minimumHeight: 680
     color: uiTheme.bg
@@ -24,7 +24,10 @@ ApplicationWindow {
     palette.base: uiTheme.field
     font.pixelSize: 13
 
-    Component.onCompleted: workspace.agents.attachView(root)
+    Component.onCompleted: {
+        workspace.agents.attachView(root)
+        workspace.windowLayout.attach(root)
+    }
     function agentView(name, fields) {
         if (name==="set_shortcut") {
             if (fields.action==="all" && fields.shortcut==="default") {
@@ -990,11 +993,24 @@ ApplicationWindow {
         }
         SplitView {
             Layout.fillWidth:true;Layout.fillHeight:true;orientation:Qt.Vertical;handle:Grip {}
+            onResizingChanged:if (!resizing && !root.full) workspace.windowLayout.write("timeline",timeline.height)
             SplitView {
                 SplitView.fillHeight:true;SplitView.minimumHeight:240;handle:Grip {}
+                property real beforeLibrary
+                property real beforeInspector
+                onResizingChanged:{
+                    if (resizing) {
+                        beforeLibrary=library.width
+                        beforeInspector=inspector.width
+                    } else if (!root.full) {
+                        if (beforeLibrary!==library.width) workspace.windowLayout.write("library",library.width)
+                        if (beforeInspector!==inspector.width) workspace.windowLayout.write("inspector",inspector.width)
+                    }
+                }
                 Rectangle {
                     id:library;objectName:"library";visible:!root.full
-                    SplitView.preferredWidth:Mac.libraryWidth;SplitView.minimumWidth:190;SplitView.maximumWidth:Math.min(440,root.width-Mac.inspectorWidth-450)
+                    SplitView.preferredWidth:workspace.windowLayout.read("library",Mac.libraryWidth)
+                    SplitView.minimumWidth:190;SplitView.maximumWidth:Math.min(440,root.width-Mac.inspectorWidth-424)
                     color:uiTheme.panel
                     ColumnLayout {
                         anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:12;spacing:0
@@ -1292,9 +1308,13 @@ ApplicationWindow {
                         }
                     }
                 }
-                Inspector {appRoot:root;visible:!root.full;SplitView.minimumWidth:Mac.inspectorWidth;SplitView.maximumWidth:Mac.inspectorWidth}
+                Inspector {
+                    id:inspector;appRoot:root;visible:!root.full
+                    SplitView.preferredWidth:workspace.windowLayout.read("inspector",Mac.inspectorWidth)
+                    SplitView.minimumWidth:Mac.inspectorWidth;SplitView.maximumWidth:Math.min(500,root.width-library.width-424)
+                }
             }
-            Tracks {id:timeline;appRoot:root;visible:!root.full;SplitView.preferredHeight:Mac.timelineHeight;SplitView.minimumHeight:170}
+            Tracks {id:timeline;appRoot:root;visible:!root.full;SplitView.preferredHeight:workspace.windowLayout.read("timeline",Mac.timelineHeight);SplitView.minimumHeight:170}
         }
     }
     Rectangle {

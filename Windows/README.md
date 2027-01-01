@@ -6,6 +6,12 @@ GhostCut targets Windows 11 x64.
 
 **Updating from 0.2.x** — export any work still open in that version before closing it. That version kept edits in memory. For the first test in 0.7.5, use a copy of your project and its media directory. Auto-save is enabled by default and can update an opened project in place.
 
+## Window and panel layout
+
+The editor remembers the main window for each combination of displays. Drag the dividers around the preview to change the library width, inspector width and timeline height. These preferences and inspector section toggles are local to the editor and shared across project tabs. The full-screen viewer leaves the normal window size intact.
+
+Release builds store these settings in `layout.ini` under the app data directory. Configure a separate development build with `-DGC_DEV_LAYOUT=ON` to use `layout-dev.ini`. Debug builds and executables named `GhostCutDev.exe` also use the development layout. Run `ctest -R window_layout --output-on-failure` for the drag and reopen test.
+
 ## Verify a locally built Windows installer
 
 Upload a single `GhostCut-<version>-x64-Setup.exe` or `GhostCut-Dev-<version>-x64-Setup.exe` to the GitHub Release. Use a matching version tag such as `v1.4.0`. The workflow also accepts `win-v1.4.0`.

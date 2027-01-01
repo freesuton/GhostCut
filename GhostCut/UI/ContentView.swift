@@ -15,13 +15,17 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geo in
             let frame = geo.frame(in: .global)
+            // Keep room for the viewer when the window moves to a smaller display.
+            let sideSpace = max(510, geo.size.width - 422)
+            let library = min(layout.libraryWidth, sideSpace - InspectorView.width)
+            let inspector = min(layout.inspectorWidth, sideSpace - library)
             if model.viewerOnly {
                 PreviewView(model: model)
             } else {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     LibraryView(model: model, media: model.media)
-                        .frame(width: layout.libraryWidth)
+                        .frame(width: library)
                         // `--library-width N` (testing): the Media panel that wide.
                         .onAppear {
                             let args = CommandLine.arguments
@@ -31,12 +35,14 @@ struct ContentView: View {
                         }
                         .background(MagicAnchor(key: "library"))
                     Splitter(vertical: true) { x in
-                        layout.libraryWidth = min(440, max(190, x - frame.minX))
+                        layout.libraryWidth = min(440, sideSpace - inspector, max(190, x - frame.minX))
                     }
                     PreviewView(model: model)
-                    Hairline(vertical: true)
+                    Splitter(vertical: true) { x in
+                        layout.inspectorWidth = min(500, sideSpace - library, max(InspectorView.width, frame.maxX - x))
+                    }
                     InspectorView(model: model)
-                        .frame(width: InspectorView.width)
+                        .frame(width: inspector)
                         .background(MagicAnchor(key: "inspector"))
                 }
                 .allowsHitTesting(!locked)

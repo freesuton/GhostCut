@@ -1,6 +1,7 @@
 #include "Workspace.h"
 #include <QCryptographicHash>
 #include <QDir>
+#include <QCoreApplication>
 #include <QKeySequence>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -32,6 +33,12 @@ Workspace::Workspace(QString directory):home(directory) {
         lock=std::make_unique<QLockFile>(home+"/session.lock");
         if (!lock->tryLock()) home.clear();
     }
+#if defined(GC_DEV_LAYOUT) || defined(QT_DEBUG)
+    const bool dev=true;
+#else
+    const bool dev=QFileInfo(QCoreApplication::applicationFilePath()).baseName().endsWith("Dev",Qt::CaseInsensitive);
+#endif
+    layout=new WindowLayout(home,dev,this);
     hub=new AgentHub(this,home);
     updater=new Updates(this,home);
     pages.append(makeTab()); current=pages.first().model;

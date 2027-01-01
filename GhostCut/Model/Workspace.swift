@@ -202,6 +202,26 @@ final class Workspace: ObservableObject {
 @MainActor
 final class PanelLayout: ObservableObject {
     static let shared = PanelLayout()
-    @Published var libraryWidth: CGFloat = 252
-    @Published var timelineHeight: CGFloat = 360
+    private let defaults: UserDefaults?
+    @Published var libraryWidth: CGFloat = 252 {
+        didSet { defaults?.set(Double(libraryWidth), forKey: "editor.libraryWidth") }
+    }
+    @Published var inspectorWidth: CGFloat = InspectorView.width {
+        didSet { defaults?.set(Double(inspectorWidth), forKey: "editor.inspectorWidth") }
+    }
+    @Published var timelineHeight: CGFloat = 360 {
+        didSet { defaults?.set(Double(timelineHeight), forKey: "editor.timelineHeight") }
+    }
+
+    init(defaults: UserDefaults? = CommandLine.arguments.contains("--selftest") ? nil : .standard) {
+        self.defaults = defaults
+        guard let defaults else { return }
+        func stored(_ name: String, _ allowed: ClosedRange<CGFloat>, _ fallback: CGFloat) -> CGFloat {
+            let value = CGFloat(defaults.double(forKey: "editor." + name))
+            return allowed.contains(value) ? value : fallback
+        }
+        libraryWidth = stored("libraryWidth", 190...440, libraryWidth)
+        inspectorWidth = stored("inspectorWidth", 320...500, inspectorWidth)
+        timelineHeight = stored("timelineHeight", 170...10000, timelineHeight)
+    }
 }

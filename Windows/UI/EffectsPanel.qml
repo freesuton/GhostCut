@@ -45,7 +45,9 @@ ColumnLayout {
             readonly property string key:modelData
             readonly property var fx:panel.effectFor(key)||{}
             readonly property bool active:key==="grade"?!fx.off:!!fx.on
-            property bool expanded:true
+            property bool defaultExpanded:true
+            readonly property string foldKey:"effects/"+key
+            property bool expanded:workspace.windowLayout.read(foldKey,defaultExpanded)
             property int range:0
             readonly property string channel:panel.ranges[range].toLowerCase()
             function set(field,v) {
@@ -65,7 +67,7 @@ ColumnLayout {
                 Text {
                     text:(section.expanded?"⌄  ":"›  ")+panel.names[section.key].toUpperCase()
                     color:uiTheme.textFaint;font.pixelSize:10;font.bold:true;font.letterSpacing:1.4;Layout.fillWidth:true
-                    MouseArea {anchors.fill:parent;onClicked:section.expanded=!section.expanded}
+                    MouseArea {anchors.fill:parent;onClicked:{section.expanded=!section.expanded;workspace.windowLayout.write(section.foldKey,section.expanded)}}
                 }
                 Tool {height:20;flatStyle:true;iconName:"eye";checked:section.active;hint:"Toggle "+panel.names[section.key];onClicked:section.set(section.key==="grade"?"off":"on",section.key==="grade"?section.active:!section.active)}
                 Tool {

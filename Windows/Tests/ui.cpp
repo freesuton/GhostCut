@@ -25,6 +25,67 @@ QQuickItem* item(QQuickItem* parent, const QString& name) {
     return nullptr;
 }
 
+static int testLayout(const QString& home) {
+    CHECK(WindowLayout::fitted(QRect(1450,925,1200,760),QRect(-1440,0,1440,900),{1024,680})==QRect(-1200,140,1200,760));
+    CHECK(WindowLayout::fitted(QRect(-120,-310,1920,1080),QRect(0,0,1366,768),{1024,680})==QRect(0,0,1366,768));
+    {
+        WindowLayout regular(home,false),dev(home,true);
+        regular.write("test",true);
+        CHECK(!dev.read("test",false).toBool());
+    }
+    int width=0,right=0,height=0;
+    QPoint position;
+    for (int launch=0;launch<2;++launch) {
+        Workspace workspace(home);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextObject(&workspace);
+        engine.rootContext()->setContextProperty("workspace",&workspace);
+        engine.load(QUrl("qrc:/UI/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto* w=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        CHECK(w && w->isVisible());
+        QTest::qWait(250);
+        auto find=[&](QString name){return item(w->contentItem(),name);};
+        auto* library=find("library");
+        auto* inspector=find("inspector");
+        auto* timeline=find("timeline");
+        auto* header=find("sectionFrame");
+        CHECK(library && inspector && timeline && header);
+        if (!launch) {
+            w->resize(1250,790);
+            w->setFramePosition({46,52});
+            QTest::qWait(100);
+            position=w->framePosition();
+            auto drag=[&](QPoint from,QPoint delta) {
+                QTest::mouseMove(w,from);
+                QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,from);
+                QTest::mouseMove(w,from+delta/2,30);
+                QTest::mouseMove(w,from+delta,30);
+                QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,from+delta);
+                QTest::qWait(80);
+            };
+            drag(library->mapToScene({library->width()+1,100}).toPoint(),{48,0});
+            drag(inspector->mapToScene({-1,100}).toPoint(),{-40,0});
+            drag(timeline->mapToScene({400,-1}).toPoint(),{0,40});
+            QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,header->mapToScene(header->boundingRect().center()).toPoint());
+            QTest::qWait(80);
+            width=library->width();right=inspector->width();height=timeline->height();
+            qInfo()<<"After dragging"<<width<<right<<height<<position;
+            CHECK(width>252 && right>320 && height<360);
+            CHECK(!header->parentItem()->property("expanded").toBool());
+            workspace.newTab();
+            CHECK(w->framePosition()==position);
+            QTest::qWait(300);
+        } else {
+            qInfo()<<"Restored"<<library->width()<<inspector->width()<<timeline->height()<<w->framePosition();
+            CHECK(w->size()==QSize(1250,790) && w->framePosition()==position);
+            CHECK(library->width()==width && inspector->width()==right && timeline->height()==height);
+            CHECK(!header->parentItem()->property("expanded").toBool());
+        }
+    }
+    return 0;
+}
+
 int main(int argc,char**argv) {
     QGuiApplication app(argc,argv);
     QStandardPaths::setTestModeEnabled(true);
@@ -32,6 +93,7 @@ int main(int argc,char**argv) {
     qmlRegisterType<FrameView>("GhostCut",1,0,"FrameView");
     QTemporaryDir dir;
     CHECK(dir.isValid());
+    if (app.arguments().contains("--layout")) return testLayout(dir.path());
     Workspace workspace(dir.filePath("workspace"));
     Editor& editor=*workspace.editor();
     auto input=dir.filePath("Sunrise.mp4");

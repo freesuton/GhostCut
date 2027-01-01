@@ -53,13 +53,16 @@ Rectangle {
     component Section: ColumnLayout {
         id: section
         property string title
-        property bool expanded:true
+        property bool defaultExpanded:true
+        readonly property string foldKey:"section/"+title
+        property bool expanded:workspace.windowLayout.read(foldKey,defaultExpanded)
         spacing:8
         Layout.fillWidth:true
         Text {
+            objectName:"section"+section.title
             text:(section.expanded?"⌄  ":"›  ")+section.title.toUpperCase()
             color:uiTheme.textFaint; font.pixelSize:10; font.letterSpacing:1.4; font.bold:true
-            MouseArea {anchors.fill:parent; onClicked:section.expanded=!section.expanded}
+            MouseArea {anchors.fill:parent; onClicked:{section.expanded=!section.expanded;workspace.windowLayout.write(section.foldKey,section.expanded)}}
         }
     }
     component AnalysisProgress: ColumnLayout {
@@ -263,7 +266,7 @@ Rectangle {
                 }
             }
             Section {
-                title:"Dynamic range";expanded:false;visible:!panel.first && !panel.captions
+                title:"Dynamic range";defaultExpanded:false;visible:!panel.first && !panel.captions
                 Choice {visible:parent.expanded;label:"";options:["SDR (Rec. 709)","HDR (HLG)"];current:editor.hdr?1:0;onPick:i=>editor.setHDR(i===1)}
                 Text {visible:parent.expanded;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:uiTheme.textDim
                     text:editor.hdr?"10-bit HLG preview and HEVC export.":"HDR footage is converted to SDR."}
@@ -453,7 +456,7 @@ Rectangle {
                 appRoot:panel.appRoot;clips:panel.chosen.filter(c=>c.track>0)
             }
             Section {
-                id:transitions;title:"Transitions";expanded:false;visible:!!panel.visual && (!!panel.next || !!panel.previous || !!panel.visual?.transition)
+                id:transitions;title:"Transitions";defaultExpanded:false;visible:!!panel.visual && (!!panel.next || !!panel.previous || !!panel.visual?.transition)
                 TransitionRow {visible:transitions.expanded && (!!panel.previous || !!panel.visual?.transition);out:false}
                 TransitionRow {visible:transitions.expanded && !!panel.next;out:true}
             }
