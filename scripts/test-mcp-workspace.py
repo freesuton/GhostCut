@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import plistlib
+import select
 import socket
 import subprocess
 import sys
@@ -161,6 +162,97 @@ def exercise(folder, front, a, app):
     print("PASS unbind, disconnect, stale session and lock release")
 
 
+class Bridge:
+    """A persistent client that keeps its stdio helper alive across app restarts."""
+    def __init__(self, app):
+        self.process = subprocess.Popen([app / "Contents/MacOS/GhostCut", "--mcp"],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.sequence = 0
+        self.rpc("initialize", {"clientInfo": {"name": "ReconnectTest", "version": "1"}})
+
+    def rpc(self, method, params):
+        self.sequence += 1
+        request = dict(jsonrpc="2.0", id=self.sequence, method=method, params=params)
+        self.process.stdin.write(json.dumps(request) + "\n")
+        self.process.stdin.flush()
+        assert select.select([self.process.stdout], [], [], 25)[0], method
+        response = json.loads(self.process.stdout.readline())
+        assert response["id"] == self.sequence and "result" in response, response
+        return response["result"]
+
+    def call(self, name, fail=False, **args):
+        result = self.rpc("tools/call", {"name": name, "arguments": args})
+        assert result["isError"] == fail, (name, result)
+        text = result["content"][0]["text"]
+        return text if fail else json.loads(text)
+
+    def close(self):
+        self.process.stdin.close()
+        assert self.process.wait(timeout=10) == 0
+
+
+def check_restart(app, folder, old):
+    bridges = []
+    replacement = None
+    try:
+        for _ in range(4):
+            bridges.append(Bridge(app))
+        plain, writer, bound, idle = bridges
+        original = plain.call("get_project")
+        assert original["name"] == "Foreground"
+        bound.call("bind_project", project_id=original["project_id"])
+        old.terminate()
+        old.wait(timeout=10)
+        # A new client can also discover tools while the editor is closed.
+        bridges.append(Bridge(app))
+        assert bridges[-1].rpc("tools/list", {})["tools"]
+        next_file = project(folder / "Other.ghostcut")
+        replacement = subprocess.Popen([app / "Contents/MacOS/GhostCut", "--open", next_file,
+                                        "-agentsEnabled", "YES", "--selftest"])
+        for _ in range(150):
+            assert replacement.poll() is None
+            try:
+                check = Client("Observer")
+                if check.call("get_project")["name"] == next_file.stem:
+                    break
+                check.close()
+            except OSError:
+                pass
+            time.sleep(.1)
+        else:
+            raise AssertionError("Second launch failed")
+        before = check.call("get_project")
+        assert plain.call("get_project") == before
+        assert plain.call("list_media", project_id=before["project_id"]) is not None
+        assert idle.rpc("ping", {}) == {}
+        assert idle.call("get_project") == before
+        assert bridges[-1].call("get_project") == before
+        assert "get_project" in writer.call("add_title", fail=True, text="unsafe", duration=1)
+        assert "binding" in bound.call("get_project", fail=True)
+        assert "binding" in bound.call("add_title", fail=True, text="unsafe", duration=1)
+        assert plain.call("get_project", fail=True, project_id=original["project_id"])
+        assert check.call("get_project") == before
+        assert writer.call("get_project", project_id=before["project_id"]) == before
+        assert "get_project" in writer.call("add_title", fail=True, text="wrong scope", duration=1)
+        assert check.call("get_project") == before
+        assert bound.call("list_projects")["projects"]
+        assert bound.call("bind_project", project_id=before["project_id"])["bound"]
+        assert bound.call("get_project") == before
+        bound.call("add_title", text="confirmed", duration=1)
+        assert len(check.call("get_project")["clips"]) == 1
+        bound.close()
+        bridges.remove(bound)
+        assert writer.call("bind_project", project_id=before["project_id"])["bound"]
+        check.close()
+        print("PASS app restart, get_project, ping, offline initialize, stale writes, rebind and EOF")
+    finally:
+        for client in bridges:
+            client.close()
+        if replacement is not None and replacement.poll() is None:
+            replacement.terminate()
+            replacement.wait(timeout=10)
+
+
 def main(app):
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     assert info["CFBundleIdentifier"].endswith(".Dev")
@@ -190,6 +282,8 @@ def main(app):
                 time.sleep(0.1)
             exercise(folder, front, a, app)
             assert front.read_bytes() == data
+            if "--restart" in sys.argv:
+                check_restart(app, folder, process)
         finally:
             if process.poll() is None:
                 process.terminate()

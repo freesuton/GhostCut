@@ -313,7 +313,7 @@ final class SmartStabilizer: ObservableObject {
         }
         let serverName = AgentConnect.shared.externalSetup(app).server
         let prompt = Self.externalPrompt(prepared: prepared, tier: tier)
-        let message = MagicHandoff.request(prompt, server: serverName, project: model.title, context: nil)
+        let message = MagicHandoff.request(prompt, server: serverName, project: model.title, projectID: model.mcpID, context: nil)
         let prefill = app == .antigravity && AgentConnect.appURL(AgentConnect.antigravityIDs[0]) != nil
 
         if prefill, let link = MagicHandoff.antigravityURL(message), let url = app.desktopURL {

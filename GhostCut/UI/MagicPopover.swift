@@ -357,7 +357,7 @@ private struct ClientPane: View {
         }
         let serverName = connections.externalSetup(app).server
         let context = MagicAgent.pointing(.now(model), request: text, project: model.project)
-        let message = MagicHandoff.request(text, server: serverName, project: model.title, context: context)
+        let message = MagicHandoff.request(text, server: serverName, project: model.title, projectID: model.mcpID, context: context)
         if prefill {
             guard let link = MagicHandoff.antigravityURL(message), let url = app.desktopURL else {
                 problem = "Couldn’t prepare the request. Try a shorter prompt."
