@@ -3,20 +3,21 @@
   <channel>
     <title>GhostCut</title>
     <item>
-      <title>Version 1.4.4</title>
-      <pubDate>Fri, 01 Jan 2027 07:50:11 +0000</pubDate>
-      <sparkle:version>39</sparkle:version>
-      <sparkle:shortVersionString>1.4.4</sparkle:shortVersionString>
+      <title>Version 1.4.5</title>
+      <pubDate>Fri, 01 Jan 2027 09:27:24 +0000</pubDate>
+      <sparkle:version>40</sparkle:version>
+      <sparkle:shortVersionString>1.4.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.4</link>
-      <changes><![CDATA[Multi-project MCP workspace targeting: AI clients can open, bind, and edit background project tabs concurrently with per-project isolation and undo
-Project Agents popover & tab status indicators: track active AI edits, see agent cursors on return, and independently Stop/Resume writes or cancel exports per project
-Dev and release MCP server separation (ghostcut-dev vs ghostcut) and reliability fixes across captions, stabilization, and audio separation]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.4/GhostCut.dmg" sparkle:edSignature="X0/zlukobjSADCNW3ilthGIeb95rDvk9oSbf0ur4GIjZ4N8PZ4nyJ7qH+f09hoNuiyTqGqksjJofrsJykECIAQ==" length="169231895" type="application/octet-stream"/>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.5</link>
+      <changes><![CDATA[Per-display window layout memory: remembers your main window position and size per monitor configuration and restores cleanly across display switches
+Resizable & persisted editor panels: drag dividers to resize Library width, Inspector width, and Timeline height, shared across project tabs and saved between launches
+Full-screen viewer isolation: entering or exiting the full-screen viewer preserves your normal window frame]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.5/GhostCut.dmg" sparkle:edSignature="fNbBSlhx3TzERxDQOg6UeOxdtqNRVY61rvYYg1Im3GotrVNEg+YPp24Oor0tQoYD3MrekPPBovAZ7b7ROYpiAA==" length="169278580" type="application/octet-stream"/>
       <sparkle:deltas>
-        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut39-38.delta" sparkle:deltaFrom="38" sparkle:edSignature="7t+sFOIZ9OSRKPBdXYAGtmVprmeCuatN657MpsBYpLEm9w4Wz1x0Xsi4ZyUtbsno6FJogv47RZf60pSwX2kZDg==" length="1345258" type="application/octet-stream"/>
-        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut39-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="/XyMGP0etyLr0GX0w6abYw6VTMd/MQ3WpGBFET8M7/BbMiSEzCnVAkMJ4ffuKbynMpiq6497ED/q/Fde4nM1BA==" length="1360534" type="application/octet-stream"/>
-        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut39-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="s7TQ1GLpYNHHTPZVRFn07HhTYmcUgcCQaXLCkC7NKWwTYE2BHTqLkuNa/pe+TWfDGJ3vFr4iY+Gxp/XpUiceBQ==" length="1392998" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.5/GhostCut40-39.delta" sparkle:deltaFrom="39" sparkle:edSignature="hN2chXLWG5N6oGE7wpIFiZSNi2LCEkgYSYyL7HBku88rDsgFcFDYMpeWrgaDZ5ZCUgDOhIIUj7jGErHqRBvoCA==" length="1010694" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.5/GhostCut40-38.delta" sparkle:deltaFrom="38" sparkle:edSignature="p3LzWmhCRliAF23OstAoZU23rHiQDPjSJEQd/W9wFmZ0pBdPUrCwfvqpq7Rg6HdDysw8isxQpkqR95xkPg0aDA==" length="1384806" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.5/GhostCut40-37.delta" sparkle:deltaFrom="37" sparkle:edSignature="Z3mFJOvrsoDEh3NeKwfXpwHGN4L5OyDaiBLbHV5P1UJd5hwZcMKDX8oJNbh2gPFXYlTeEbPVue3e6Cxx+SVjAg==" length="1407998" type="application/octet-stream"/>
+        <enclosure url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.5/GhostCut40-36.delta" sparkle:deltaFrom="36" sparkle:edSignature="V3EgBbXimTlNYTzovEa2KQ8pX/3JN/53aznHbAAo1Wy/NUfLuwKZB1Z2rs2jM5Uwb2rAx5tXk3IJXSHElHGiCw==" length="1429754" type="application/octet-stream"/>
       </sparkle:deltas>
     </item>
   </channel>

@@ -3,17 +3,17 @@
   <channel>
     <title>GhostCut Windows</title>
     <item>
-      <title>Version 1.4.4</title>
-      <pubDate>Fri, 01 Jan 2027 07:48:57 +0000</pubDate>
-      <sparkle:shortVersionString>1.4.4</sparkle:shortVersionString>
-      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.4</link>
-      <changes><![CDATA[Multi-project MCP workspace targeting: AI clients can open, bind, and edit background project tabs concurrently with per-project isolation and undo.
-Project Agents panel & tab indicators: monitor active edits, see agent cursors on return, and Stop/Resume writes per project.
-First Windows incremental in-app patch update (~3.5 MB from 1.4.3 instead of full 369 MB ZIP).]]></changes>
-      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.4/GhostCut-1.4.4-win-x64.zip" length="386486797" sparkle:os="windows" sparkle:sha256="139ff9dd211dba497b5e4a5c3f0f5956bfc9aef714af3ef85053ef61d3fb8d27" type="application/octet-stream"/>
+      <title>Version 1.4.5</title>
+      <pubDate>Fri, 01 Jan 2027 09:26:31 +0000</pubDate>
+      <sparkle:shortVersionString>1.4.5</sparkle:shortVersionString>
+      <link>https://github.com/freesuton/GhostCut/releases/tag/v1.4.5</link>
+      <changes><![CDATA[Per-display window layout memory: remembers your main window position and size per monitor setup and keeps normal geometry intact across full-screen viewer sessions.
+Resizable & persisted editor panels: drag dividers to resize Library width, Inspector width, and Timeline height, plus persisted inspector section toggles.
+Incremental in-app patch update (~3.6 MB from 1.4.3 or 1.4.4 instead of full 369 MB ZIP).]]></changes>
+      <enclosure url="https://github.com/freesuton/GhostCut/releases/download/v1.4.5/GhostCut-1.4.5-win-x64.zip" length="386494542" sparkle:os="windows" sparkle:sha256="585af9ee8e5f814ad017cb3db54dd7ca9cd3b2b4cc9b4f881c03fbbb8c3b6092" type="application/octet-stream"/>
       <sparkle:deltas>
-        <sparkle:patch url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut-1.4.4-from-1.4.3-win-x64-patch.zip" sparkle:deltaFrom="1.4.3" length="3741680" sparkle:os="windows" sparkle:sha256="07644759bd95fe960df39dc5fbe99af6739a41cf345c56c6963cdeba29ab0f68" type="application/zip"/>
-        <sparkle:patch url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.4/GhostCut-1.4.4-from-1.4.2-win-x64-patch.zip" sparkle:deltaFrom="1.4.2" length="3741680" sparkle:os="windows" sparkle:sha256="72e2e1ff85fa483c9fe379b4bc6059ef36ed56f19d320a217ac443adb3d217d0" type="application/zip"/>
+        <sparkle:patch url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.5/GhostCut-1.4.5-from-1.4.4-win-x64-patch.zip" sparkle:deltaFrom="1.4.4" length="3748477" sparkle:os="windows" sparkle:sha256="68fb10e54f9cd39cedb348dfe0252b7c0dac1472ed82618a1c91c556bbb25a6a" type="application/zip"/>
+        <sparkle:patch url="https://github.com/freesuton/GhostCut-updates/releases/download/v1.4.5/GhostCut-1.4.5-from-1.4.3-win-x64-patch.zip" sparkle:deltaFrom="1.4.3" length="3748476" sparkle:os="windows" sparkle:sha256="a087d102a85543a0228f59fa8d96acda9dfc42e48ea7c303823ca8226080eb63" type="application/zip"/>
       </sparkle:deltas>
     </item>
   </channel>
